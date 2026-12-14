@@ -1,0 +1,247 @@
+package com.mediacutter
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.mediacutter.data.fs.Paths
+import com.mediacutter.data.media.Thumbs
+import com.mediacutter.ui.AppState
+import com.mediacutter.ui.Desktop
+import com.mediacutter.ui.Screen
+import com.mediacutter.ui.cut.CutActions
+import com.mediacutter.ui.cut.CutEditor
+import com.mediacutter.ui.cut.CutScreen
+import com.mediacutter.ui.cut.LocalThumbs
+import com.mediacutter.ui.cut.Preview
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
+
+class MainActivity : ComponentActivity() {
+    private val app get() = application as MediaCutterApp
+    private var hasAccess by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        hasAccess = storageAccess()
+        app.state.refreshDrafts()
+        if (savedInstanceState == null) handle(intent)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) { Root() }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hasAccess = storageAccess()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        (app.state.screen as? Screen.Editing)?.editor?.saveDraftNow()
+    }
+
+    private fun storageAccess(): Boolean = if (Build.VERSION.SDK_INT >= 30) {
+        Environment.isExternalStorageManager()
+    } else {
+        ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). */
+    private fun handle(intent: Intent?) {
+        val uri: Uri = when (intent?.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        } ?: return
+        openUri(uri, append = false)
+    }
+
+    fun openUri(uri: Uri, append: Boolean) {
+        app.appScope.launch {
+            val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
+            when {
+                path == null -> app.messages.show("Can't find where this file is stored. Open it from a file manager or Media Viewer.")
+                append -> app.state.append(path)
+                else -> app.state.open(path)
+            }
+        }
+    }
+
+    @Composable
+    private fun Root() {
+        val snackbar = remember { SnackbarHostState() }
+        LaunchedEffect(Unit) {
+            app.messages.flow.collect { m ->
+                launch {
+                    val r = snackbar.showSnackbar(m.text, m.actionLabel, duration = if (m.long || m.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short)
+                    if (r == SnackbarResult.ActionPerformed) m.onAction?.invoke() else m.onDismiss?.invoke()
+                }
+            }
+        }
+        val mime = arrayOf("video/*", "image/gif", "image/webp", "image/png", "image/apng")
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = false) } }
+        val pickAppend = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = true) } }
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            when (val s = app.state.screen) {
+                Screen.Home -> Home(onOpen = { pick.launch(mime) })
+                is Screen.Opening -> Opening(s)
+                is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
+            }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 72.dp))
+        }
+    }
+
+    @Composable
+    private fun Home(onOpen: () -> Unit) {
+        val ctx = LocalContext.current
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Media Cutter", color = Color.White, fontSize = 24.sp)
+            Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it.", color = Color(0xFFB0BAC5))
+            if (!hasAccess) {
+                Text("To save a cut next to its file, the app needs access to all files.", color = Color(0xFFFFCC80))
+                Button(onClick = {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.packageName))
+                        try {
+                            startActivity(i)
+                        } catch (e: android.content.ActivityNotFoundException) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                        }
+                    } else {
+                        requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
+                    }
+                }) { Text("Allow access") }
+            }
+            Button(onClick = onOpen) { Text("Open a file") }
+            val drafts = app.state.drafts
+            if (drafts.isNotEmpty()) {
+                Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+                LazyColumn {
+                    items(drafts, key = { it.sources[0].path }) { d ->
+                        Column(Modifier.fillMaxWidth().clickable { app.state.open(d.sources[0].path) }.padding(vertical = 10.dp)) {
+                            Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                File(d.sources[0].path).parent.orEmpty() + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(d.time)),
+                                color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun Opening(s: Screen.Opening) {
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Reading ${s.name}…", color = Color.White)
+            Spacer(Modifier.height(12.dp))
+            LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
+            TextButton(onClick = app.state::cancelOpening) { Text("Stop") }
+        }
+        BackHandler { app.state.cancelOpening() }
+    }
+
+    @Composable
+    private fun EditorHost(editor: CutEditor, onAppend: () -> Unit) {
+        val ctx = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val heightPx = with(LocalDensity.current) { 64.dp.roundToPx() }
+        val thumbs = remember(editor) {
+            Thumbs(app.appScope, heightPx).also { t -> editor.sources.forEachIndexed { i, s -> t.add(s, editor.table(i)) } }
+        }
+        val preview = remember(editor) { Preview(ctx, editor, scope) }
+        DisposableEffect(editor) {
+            editor.onAnimFrame = { src, i, canvas, w, h ->
+                thumbs.putAnimFrame(src, i, canvas, w, h, keepEvery = maxOf(1, editor.table(src).count / 400))
+            }
+            app.state.appended = {
+                thumbs.add(editor.sources.last(), editor.table(editor.sources.size - 1))
+                preview.sourceAdded()
+            }
+            onDispose {
+                editor.onAnimFrame = null
+                app.state.appended = null
+                preview.release()
+                thumbs.close()
+            }
+        }
+        BackHandler { app.state.closeEditor() }
+        val desktop = remember { Desktop.isDesktop(ctx) }
+        CompositionLocalProvider(LocalThumbs provides thumbs) {
+            CutScreen(
+                editor, thumbs, preview,
+                CutActions(back = app.state::closeEditor, save = { app.messages.show("Saving comes in the next step") }, append = onAppend, desktop = desktop),
+            )
+        }
+    }
+}

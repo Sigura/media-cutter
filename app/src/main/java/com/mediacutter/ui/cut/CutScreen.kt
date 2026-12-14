@@ -1,0 +1,356 @@
+package com.mediacutter.ui.cut
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.LastPage
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.FirstPage
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RestoreFromTrash
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SlowMotionVideo
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.mediacutter.data.media.Thumbs
+import com.mediacutter.domain.GroupLabel
+import com.mediacutter.domain.Ruler
+import com.mediacutter.domain.SceneParams
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** The filmstrip thumbnails of the open editor, for the timeline and the scenes grid. */
+val LocalThumbs = staticCompositionLocalOf<Thumbs> { error("no thumbnails") }
+
+/** What the screen asks its owner to do. */
+class CutActions(
+    val back: () -> Unit,
+    val save: () -> Unit,
+    val append: () -> Unit,
+    val desktop: Boolean,
+)
+
+/**
+ * The cut editor (todo §13.1): preview on top, transport row, timeline, and the action bar at the
+ * bottom within thumb reach. In landscape and desktop windows the preview takes the left side and
+ * the scenes panel the right.
+ */
+@Composable
+fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions) {
+    val zoom = remember { TimelineZoom() }
+    val focus = remember { FocusRequester() }
+    var scenesOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    // While not playing, the preview follows the playhead (scrub, steps, jumps).
+    LaunchedEffect(editor.current, preview.playing) {
+        if (!preview.playing) preview.show(editor.current)
+    }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .onPreviewKeyEvent { onKey(it, editor, preview, zoom, actions) }
+            .focusRequester(focus)
+            .focusable(),
+    ) {
+        val wide = maxWidth > maxHeight && maxWidth >= 600.dp || actions.desktop && maxWidth >= 720.dp
+        val panelWidth = maxWidth * 0.36f
+        Column(Modifier.fillMaxSize()) {
+            TopBar(editor, actions, onScenes = { scenesOpen = !scenesOpen }, showScenesButton = !wide)
+            if (wide) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    PreviewArea(editor, preview, Modifier.weight(1f).fillMaxHeight())
+                    ScenesPanel(editor, preview, Modifier.width(panelWidth).fillMaxHeight())
+                }
+            } else {
+                PreviewArea(editor, preview, Modifier.weight(1f).fillMaxWidth())
+            }
+            Transport(editor, preview)
+            Timeline(editor, thumbs, preview, zoom, Modifier.padding(vertical = 4.dp))
+            ActionBar(editor, preview)
+        }
+        if (scenesOpen && !wide) ScenesSheet(editor, preview, onClose = { scenesOpen = false })
+    }
+}
+
+private fun onKey(e: KeyEvent, editor: CutEditor, preview: Preview, zoom: TimelineZoom, actions: CutActions): Boolean {
+    if (e.type != KeyEventType.KeyDown) return false
+    val ctrl = e.isCtrlPressed
+    val shift = e.isShiftPressed
+    fun nav(f: () -> Unit): Boolean {
+        preview.stopPlaying()
+        f()
+        return true
+    }
+    return when (e.key) {
+        Key.Spacebar -> true.also { preview.toggle(preview.mode.takeIf { preview.playing } ?: PlayMode.ALL) }
+        Key.DirectionLeft -> nav { if (shift) editor.stepTime(-1.0) else editor.step(-1) }
+        Key.DirectionRight -> nav { if (shift) editor.stepTime(1.0) else editor.step(1) }
+        Key.DirectionUp -> nav { editor.jumpBoundary(forward = false) }
+        Key.DirectionDown -> nav { editor.jumpBoundary(forward = true) }
+        Key.J -> nav { editor.stepTime(-1.0) }
+        Key.K -> nav {}
+        Key.L -> true.also { preview.play(PlayMode.ALL) }
+        Key.I -> true.also { editor.mark(isIn = true) }
+        Key.O -> true.also { editor.mark(isIn = false) }
+        Key.S -> if (ctrl) true.also { actions.save() } else nav { editor.split() }
+        Key.Delete, Key.Backspace -> true.also { editor.toggleSelected() }
+        Key.Z -> if (ctrl) true.also { if (shift) editor.redo() else editor.undo() } else false
+        Key.Y -> if (ctrl) true.also { editor.redo() } else false
+        Key.MoveHome -> nav { editor.home() }
+        Key.MoveEnd -> nav { editor.end() }
+        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> true.also { editor.toggleSelected() }
+        Key.Plus, Key.Equals, Key.NumPadAdd -> true.also { zoom.step(inward = true) }
+        Key.Minus, Key.NumPadSubtract -> true.also { zoom.step(inward = false) }
+        else -> false
+    }
+}
+
+@Composable
+private fun TopBar(editor: CutEditor, actions: CutActions, onScenes: () -> Unit, showScenesButton: Boolean) {
+    @Suppress("UNUSED_VARIABLE") val v = editor.version
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = actions.back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White) }
+        Column(Modifier.weight(1f)) {
+            Text(editor.sources[0].file.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
+            Text(
+                "Source ${Ruler.format(editor.sourceDurationUs)}  →  Result ${Ruler.format(editor.resultDurationUs())}" +
+                    if (editor.keyframeMode) "  (keyframes)" else "",
+                color = Color(0xFFB0BAC5), fontSize = 12.sp, maxLines = 1,
+            )
+        }
+        when {
+            editor.analysing -> Text("Scenes ${(editor.analysedFraction * 100).toInt()} %", color = Color(0xFFB0BAC5), fontSize = 12.sp)
+            editor.analysis.any { it.waiting } -> TextButton(onClick = editor::findScenes) { Text("Find scenes") }
+        }
+        if (showScenesButton) TextButton(onClick = onScenes) { Text("Scenes") }
+        IconButton(onClick = actions.save) { Icon(Icons.Rounded.Save, "Save", tint = Color.White) }
+    }
+    if (editor.analysing) {
+        LinearProgressIndicator(progress = { editor.analysedFraction }, modifier = Modifier.fillMaxWidth().height(2.dp))
+    }
+}
+
+@Composable
+private fun PreviewArea(editor: CutEditor, preview: Preview, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        val player = preview.player
+        if (player != null) {
+            AndroidView(factory = { ctx -> VideoView(ctx).also { it.player = player } }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
+        } else {
+            preview.animFrame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        }
+        preview.error?.let {
+            Text(it, color = Color.White, modifier = Modifier.background(Color(0xCC000000)).padding(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun Transport(editor: CutEditor, preview: Preview) {
+    val t = editor.timeUs(editor.current)
+    val sel = editor.selected
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        RepeatButton(Icons.Rounded.ChevronLeft, "Frame back") {
+            preview.stopPlaying()
+            editor.step(-1)
+        }
+        IconButton(onClick = { preview.toggle(PlayMode.ALL) }) {
+            Icon(if (preview.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (preview.playing) "Pause" else "Play", tint = Color.White)
+        }
+        RepeatButton(Icons.Rounded.ChevronRight, "Frame forward") {
+            preview.stopPlaying()
+            editor.step(1)
+        }
+        val resultOn = preview.playing && preview.mode == PlayMode.RESULT
+        IconButton(onClick = { preview.toggle(PlayMode.RESULT) }) {
+            Icon(Icons.Rounded.SlowMotionVideo, "Play result", tint = if (resultOn) MaterialTheme.colorScheme.primary else Color.White)
+        }
+        val loopOn = preview.playing && preview.mode == PlayMode.LOOP
+        IconButton(onClick = { preview.toggle(PlayMode.LOOP) }, enabled = sel >= 0) {
+            Icon(Icons.Rounded.Repeat, "Loop the selected block", tint = if (loopOn) MaterialTheme.colorScheme.primary else if (sel >= 0) Color.White else Color.Gray)
+        }
+        Spacer(Modifier.weight(1f))
+        Text(
+            "${Ruler.format(t, millis = true)} · ${editor.current.frame + 1}",
+            color = Color.White, fontSize = 13.sp,
+        )
+    }
+}
+
+/** An icon button that repeats while held (frame steps). */
+@Composable
+private fun RepeatButton(icon: ImageVector, label: String, onStep: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    Box(
+        Modifier
+            .size(48.dp)
+            .pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    onStep()
+                    val job: Job = scope.launch {
+                        delay(400)
+                        while (true) {
+                            onStep()
+                            delay(60)
+                        }
+                    }
+                    tryAwaitRelease()
+                    job.cancel()
+                })
+            },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = Color.White) }
+}
+
+@Composable
+private fun ActionBar(editor: CutEditor, preview: Preview) {
+    @Suppress("UNUSED_VARIABLE") val v = editor.version
+    var menu by remember { mutableStateOf(false) }
+    var sensitivity by remember { mutableStateOf(false) }
+    val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
+    val removed = editor.cut[i.coerceIn(0, editor.cut.size - 1)].removed
+    Row(Modifier.fillMaxWidth().background(Color(0xFF14181D)).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+        Action(Icons.Rounded.ContentCut, "Split", modifier = Modifier.weight(1f)) { editor.split() }
+        Action(if (removed) Icons.Rounded.RestoreFromTrash else Icons.Rounded.Delete, if (removed) "Restore" else "Remove", modifier = Modifier.weight(1f)) { editor.toggleSelected() }
+        Action(Icons.Rounded.FirstPage, "Remove before", modifier = Modifier.weight(1f)) { editor.removeBefore() }
+        Action(Icons.AutoMirrored.Rounded.LastPage, "Remove after", modifier = Modifier.weight(1f)) { editor.removeAfter() }
+        Action(Icons.AutoMirrored.Rounded.Undo, "Undo", editor.canUndo, Modifier.weight(1f)) { editor.undo() }
+        Action(Icons.AutoMirrored.Rounded.Redo, "Redo", editor.canRedo, Modifier.weight(1f)) { editor.redo() }
+        Box(Modifier.weight(1f)) {
+            Action(Icons.Rounded.MoreVert, "More", modifier = Modifier.fillMaxWidth()) { menu = true }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                fun item(text: String, enabled: Boolean = true, f: () -> Unit): @Composable () -> Unit = {
+                    DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = {
+                        menu = false
+                        f()
+                    })
+                }
+                item("Mark in") { editor.mark(isIn = true) }()
+                item("Mark out") { editor.mark(isIn = false) }()
+                item("Remove range", editor.markIn != null && editor.markOut != null) { editor.removeRange() }()
+                item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }()
+                HorizontalDivider()
+                item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
+                item("Remove all blank", editor.cut.segments.any { it.label == GroupLabel.BLANK && !it.removed }) { editor.removeAll(GroupLabel.BLANK) }()
+                item("Find scenes", editor.tables.any { !it.complete } && !editor.analysing) { editor.findScenes() }()
+                item("Sensitivity…") { sensitivity = true }()
+                Text("Longest group", Modifier.padding(start = 16.dp, top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                for (l in SceneParams.LIMITS) {
+                    DropdownMenuItem(
+                        text = { Text(if (l <= 0) "Off" else "${l.toInt()} s") },
+                        leadingIcon = { RadioButton(selected = editor.settings.limitSec == l, onClick = null) },
+                        onClick = { editor.updateSettings { it.copy(limitSec = l) } },
+                    )
+                }
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Hide removed") },
+                    trailingIcon = { Switch(checked = editor.settings.hideRemoved, onCheckedChange = null) },
+                    onClick = { editor.updateSettings { it.copy(hideRemoved = !it.hideRemoved) } },
+                )
+            }
+        }
+    }
+    if (sensitivity) SensitivityDialog(editor) { sensitivity = false }
+}
+
+@Composable
+private fun Action(icon: ImageVector, label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.pointerInput(enabled) { detectTapGestures { if (enabled) onClick() } }.padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icon, label, tint = if (enabled) Color.White else Color.Gray)
+        Text(label, color = if (enabled) Color(0xFFCFD8E3) else Color.Gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Sensitivity regroups at once from the stored arrays: no new decode (todo §13.1, rule 6). */
+@Composable
+private fun SensitivityDialog(editor: CutEditor, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        title = { Text("Scene sensitivity") },
+        text = {
+            Column {
+                Slider(value = editor.settings.sensitivity, onValueChange = { v -> editor.updateSettings { it.copy(sensitivity = v) } })
+                Row {
+                    Text("Fewer scenes", fontSize = 12.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("More scenes", fontSize = 12.sp)
+                }
+                Text("${editor.cut.size} blocks", Modifier.padding(top = 8.dp))
+            }
+        },
+    )
+}

@@ -147,4 +147,15 @@ class CutTest {
         h.mapAll { it.regroup(0, groups, 100) }
         assertEquals(3, h.undo(a.toggle(0))!!.size)
     }
+
+    @Test
+    fun playbackOrderSkipsRemovedInResultMode() {
+        val c = Cut.whole(0, 100).split(p(20)).split(p(40)).split(p(60)).toggle(1).toggle(2)
+        assertEquals(1, c.nextPlayed(0, skipRemoved = false))
+        assertEquals(3, c.nextPlayed(0, skipRemoved = true))
+        assertEquals(-1, c.nextPlayed(3, skipRemoved = true))
+        assertEquals(3, c.keptFrom(1))
+        assertEquals(0, c.keptFrom(0))
+        assertEquals(-1, c.toggle(3).keptFrom(1))
+    }
 }

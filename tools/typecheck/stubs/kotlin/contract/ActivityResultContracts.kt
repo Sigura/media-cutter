@@ -18,6 +18,10 @@ class ActivityResultContracts private constructor() {
         override fun createIntent(context: Context, input: String): Intent = TODO()
         override fun parseResult(resultCode: Int, intent: Intent?): Boolean = TODO()
     }
+    open class OpenDocument : ActivityResultContract<Array<String>, Uri?>() {
+        override fun createIntent(context: Context, input: Array<String>): Intent = TODO()
+        override fun parseResult(resultCode: Int, intent: Intent?): Uri? = TODO()
+    }
     open class OpenDocumentTree : ActivityResultContract<Uri?, Uri?>() {
         override fun createIntent(context: Context, input: Uri?): Intent = TODO()
         override fun parseResult(resultCode: Int, intent: Intent?): Uri? = TODO()

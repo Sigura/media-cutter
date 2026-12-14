@@ -130,6 +130,19 @@ class Cut(val segments: List<Segment>) {
     fun append(source: Int, frames: Int): Cut =
         if (frames <= 0) this else Cut(segments + Segment(source, 0, frames - 1, boundary = BoundaryKind.START))
 
+    /**
+     * The block playback goes on with after block [i]: the next one in output order, skipping
+     * removed blocks when [skipRemoved] (*Play result*); -1 at the end.
+     */
+    fun nextPlayed(i: Int, skipRemoved: Boolean): Int {
+        var j = i + 1
+        while (j < size && skipRemoved && segments[j].removed) j++
+        return if (j < size) j else -1
+    }
+
+    /** The first block *Play result* shows from [i] on (itself when kept); -1 when none is left. */
+    fun keptFrom(i: Int): Int = if (i in segments.indices && !segments[i].removed) i else nextPlayed(i, true)
+
     /** Removes every segment with [label]. */
     fun removeAll(label: GroupLabel): Cut = setRemoved(segments.indices.filter { segments[it].label == label }, true)
 

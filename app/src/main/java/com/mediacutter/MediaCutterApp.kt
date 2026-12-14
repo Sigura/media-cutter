@@ -7,6 +7,7 @@ import com.mediacutter.data.Settings
 import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.meta.MetaStore
+import com.mediacutter.ui.AppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +23,7 @@ class MediaCutterApp : Application() {
     val drafts by lazy { Drafts(File(filesDir, "drafts")) }
     val settings by lazy { Settings(this) }
     val messages = Messages()
+    val state by lazy { AppState(this) }
 
     /** Purges leftovers from disk on creation: first touch it off the main thread. */
     val trash by lazy { Trash(this) }
