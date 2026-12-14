@@ -249,10 +249,11 @@ class MainActivity : ComponentActivity() {
         }
         BackHandler { app.state.closeEditor() }
         val desktop = remember { Desktop.isDesktop(ctx) }
+        val tv = remember { Desktop.isTv(ctx) }
         CompositionLocalProvider(LocalThumbs provides thumbs) {
             CutScreen(
                 editor, thumbs, preview,
-                CutActions(back = app.state::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop),
+                CutActions(back = app.state::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop, tv = tv),
             )
         }
     }

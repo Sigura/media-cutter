@@ -1,6 +1,12 @@
 package com.mediacutter.ui.cut
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
@@ -22,6 +28,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -89,7 +96,8 @@ private object TlColors {
  * The filmstrip (todo §13.1): it scrolls under a playhead fixed in the centre; blocks of the cut
  * are drawn over it. A touch near an edge of the selected block drags that edge (snapping to scene
  * boundaries, the playhead and keyframes); anywhere else it scrubs. Tap selects a block, double tap
- * toggles it removed. Pinch, or `Ctrl` + wheel, zooms; the wheel steps.
+ * toggles it removed. Pinch, or `Ctrl` + wheel, zooms; the wheel steps. With a mouse (Chromebook,
+ * DeX) hovering shows the time under the pointer and a right click opens the block's menu.
  */
 @Composable
 fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: TimelineZoom, modifier: Modifier = Modifier) {
@@ -105,6 +113,9 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
     val badgeStyle = TextStyle(color = Color.White, fontSize = 9.sp)
     // Read in draw and in gestures; the gesture coroutine lives across recompositions.
     val ed by rememberUpdatedState(editor)
+    var hoverX by remember { mutableStateOf<Float?>(null) }
+    // Right click: the pointer position and the frame under it.
+    var context by remember { mutableStateOf<Pair<Offset, FramePos>?>(null) }
 
     fun layout(): TimelineLayout = TimelineLayout(ed.cut, zoom.pxPerFrame.coerceAtLeast(1e-6f), ed.settings.hideRemoved, stubPx)
 
@@ -115,8 +126,9 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
     }
     val keyLists by rememberUpdatedState(keyListsNow)
 
+    Box(modifier) {
     Canvas(
-        modifier
+        Modifier
             .fillMaxWidth()
             .height(RULER + STRIP + 6.dp)
             .pointerInput(Unit) {
@@ -138,9 +150,24 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                             first.consume()
                             continue
                         }
+                        if (down.type == PointerEventType.Move && !first.pressed) {
+                            hoverX = first.position.x
+                            continue
+                        }
+                        if (down.type == PointerEventType.Exit) {
+                            hoverX = null
+                            continue
+                        }
                         if (down.type != PointerEventType.Press || !first.pressed) continue
                         preview.stopPlaying()
                         val l = layout()
+                        if (down.buttons.isSecondaryPressed) {
+                            val at = l.positionAt(first.position.x + l.centreOf(ed.current) - size.width / 2f)
+                            ed.select(ed.cut.indexOf(at))
+                            context = first.position to at
+                            first.consume()
+                            continue
+                        }
                         val scroll = l.centreOf(ed.current) - size.width / 2f
                         val x0 = first.position.x
                         val contentX0 = x0 + scroll
@@ -327,6 +354,54 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
             close()
         }
         drawPath(tri, TlColors.playhead)
+        hoverX?.let { hx ->
+            drawLine(TlColors.label, Offset(hx, rulerPx), Offset(hx, rulerPx + stripPx), 1.5f)
+            val text = Ruler.format(editor.timeUs(l.positionAt(hx + scroll)), millis = true)
+            val m = measurer.measure(text, badgeStyle)
+            val tx = (hx + 4f).coerceAtMost(size.width - m.size.width - 2f)
+            drawRect(Color(0xCC000000), Offset(tx - 2f, rulerPx + 2f), Size(m.size.width + 4f, m.size.height.toFloat()))
+            drawText(m, topLeft = Offset(tx, rulerPx + 2f))
+        }
+    }
+    context?.let { (at, pos) ->
+        val i = editor.cut.indexOf(pos)
+        val close = { context = null }
+        DropdownMenu(
+            expanded = true, onDismissRequest = close,
+            offset = with(density) { DpOffset(at.x.toDp(), (at.y - (RULER + STRIP + 6.dp).toPx()).toDp()) },
+        ) {
+            @Composable
+            fun item(text: String, enabled: Boolean = true, f: () -> Unit) {
+                DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = {
+                    close()
+                    f()
+                })
+            }
+            if (i >= 0) {
+                val removed = editor.cut[i].removed
+                item("Split here") {
+                    editor.seek(pos)
+                    editor.split()
+                }
+                item(if (removed) "Restore block" else "Remove block") { editor.toggle(i) }
+                item("Play block") {
+                    editor.select(i)
+                    preview.play(PlayMode.LOOP)
+                }
+                item("Mark in here") {
+                    editor.seek(pos)
+                    editor.mark(isIn = true)
+                }
+                item("Mark out here") {
+                    editor.seek(pos)
+                    editor.mark(isIn = false)
+                }
+                item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }
+                item("Move block earlier", i > 0) { editor.moveSelected(-1) }
+                item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }
+            }
+        }
+    }
     }
 }
 

@@ -2,7 +2,10 @@ package com.mediacutter.ui.cut
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -61,6 +64,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,19 +101,31 @@ class CutActions(
     val save: () -> Unit,
     val append: () -> Unit,
     val desktop: Boolean,
+    /** Android TV: the remote reaches ⋮ with a long press on the centre key or the menu key. */
+    val tv: Boolean,
 )
+
+/** A centre / Enter key held down: a long press opens ⋮ instead of removing the block on release. */
+private class KeyHold {
+    var long = false
+}
 
 /**
  * The cut editor (todo §13.1): preview on top, transport row, timeline, and the action bar at the
  * bottom within thumb reach. In landscape and desktop windows the preview takes the left side and
- * the scenes panel the right.
+ * the scenes panel the right; on a tall tablet screen the scenes panel sits under the preview.
+ * The keys act while the screen itself has focus; `Tab` moves into the buttons, `Esc` comes back.
  */
 @Composable
 fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions) {
     val zoom = remember { TimelineZoom() }
     val focus = remember { FocusRequester() }
     var scenesOpen by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    var menu by remember { mutableStateOf(false) }
+    var rootFocused by remember { mutableStateOf(false) }
+    val hold = remember { KeyHold() }
+    // Also when ⋮ closes, so the remote's keys work on the screen again (**verify** on TV).
+    LaunchedEffect(menu) { if (!menu) focus.requestFocus() }
     // While not playing, the preview follows the playhead (scrub, steps, jumps).
     LaunchedEffect(editor.current, preview.playing) {
         if (!preview.playing) preview.show(editor.current)
@@ -119,32 +135,62 @@ fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutA
             .fillMaxSize()
             .background(Color.Black)
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .onPreviewKeyEvent { onKey(it, editor, preview, zoom, actions) }
+            .onPreviewKeyEvent {
+                when {
+                    rootFocused -> onKey(it, editor, preview, zoom, actions, hold, openMenu = { menu = true })
+                    it.type == KeyEventType.KeyDown && it.key == Key.Escape -> true.also { focus.requestFocus() }
+                    else -> false
+                }
+            }
+            .onFocusChanged { rootFocused = it.isFocused }
             .focusRequester(focus)
             .focusable(),
     ) {
         val wide = maxWidth > maxHeight && maxWidth >= 600.dp || actions.desktop && maxWidth >= 720.dp
+        val tall = !wide && maxWidth >= 600.dp && maxHeight >= 900.dp
         val panelWidth = maxWidth * 0.36f
+        val onScenes = { scenesOpen = !scenesOpen }
         Column(Modifier.fillMaxSize()) {
-            TopBar(editor, actions, onScenes = { scenesOpen = !scenesOpen }, showScenesButton = !wide)
+            TopBar(editor, actions, onScenes = onScenes, showScenesButton = !wide && !tall)
             if (wide) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
                     PreviewArea(editor, preview, Modifier.weight(1f).fillMaxHeight())
                     ScenesPanel(editor, preview, Modifier.width(panelWidth).fillMaxHeight())
                 }
+            } else if (tall) {
+                PreviewArea(editor, preview, Modifier.weight(1.3f).fillMaxWidth())
+                ScenesPanel(editor, preview, Modifier.weight(1f).fillMaxWidth())
             } else {
                 PreviewArea(editor, preview, Modifier.weight(1f).fillMaxWidth())
             }
             Transport(editor, preview)
             Timeline(editor, thumbs, preview, zoom, Modifier.padding(vertical = 4.dp))
-            ActionBar(editor, preview, actions)
+            ActionBar(editor, preview, actions, menu, onMenu = { menu = it }, onScenes = if (wide || tall) null else onScenes)
         }
-        if (scenesOpen && !wide) ScenesSheet(editor, preview, onClose = { scenesOpen = false })
+        if (scenesOpen && !wide && !tall) ScenesSheet(editor, preview, onClose = { scenesOpen = false })
     }
 }
 
-private fun onKey(e: KeyEvent, editor: CutEditor, preview: Preview, zoom: TimelineZoom, actions: CutActions): Boolean {
+private fun onKey(
+    e: KeyEvent, editor: CutEditor, preview: Preview, zoom: TimelineZoom, actions: CutActions, hold: KeyHold, openMenu: () -> Unit,
+): Boolean {
+    val centre = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+    if (centre && e.type == KeyEventType.KeyUp) {
+        if (!hold.long) editor.toggleSelected()
+        hold.long = false
+        return true
+    }
     if (e.type != KeyEventType.KeyDown) return false
+    if (centre) {
+        // The menu opens over the screen and takes the key up, so a new press starts over.
+        if (e.nativeKeyEvent.repeatCount == 0) {
+            hold.long = false
+        } else if (!hold.long) {
+            hold.long = true
+            openMenu()
+        }
+        return true
+    }
     val ctrl = e.isCtrlPressed
     val shift = e.isShiftPressed
     val alt = e.isAltPressed
@@ -170,7 +216,8 @@ private fun onKey(e: KeyEvent, editor: CutEditor, preview: Preview, zoom: Timeli
         Key.Y -> if (ctrl) true.also { editor.redo() } else false
         Key.MoveHome -> nav { editor.home() }
         Key.MoveEnd -> nav { editor.end() }
-        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> true.also { editor.toggleSelected() }
+        Key.Menu -> true.also { openMenu() }
+        Key.MediaPlayPause -> true.also { preview.toggle(preview.mode.takeIf { preview.playing } ?: PlayMode.ALL) }
         Key.Plus, Key.Equals, Key.NumPadAdd -> true.also { zoom.step(inward = true) }
         Key.Minus, Key.NumPadSubtract -> true.also { zoom.step(inward = false) }
         else -> false
@@ -275,9 +322,8 @@ private fun RepeatButton(icon: ImageVector, label: String, onStep: () -> Unit) {
 }
 
 @Composable
-private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions) {
+private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, menu: Boolean, onMenu: (Boolean) -> Unit, onScenes: (() -> Unit)?) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
-    var menu by remember { mutableStateOf(false) }
     var sensitivity by remember { mutableStateOf(false) }
     val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
     val removed = editor.cut[i.coerceIn(0, editor.cut.size - 1)].removed
@@ -289,14 +335,23 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions) 
         Action(Icons.AutoMirrored.Rounded.Undo, "Undo", editor.canUndo, Modifier.weight(1f)) { editor.undo() }
         Action(Icons.AutoMirrored.Rounded.Redo, "Redo", editor.canRedo, Modifier.weight(1f)) { editor.redo() }
         Box(Modifier.weight(1f)) {
-            Action(Icons.Rounded.MoreVert, "More", modifier = Modifier.fillMaxWidth()) { menu = true }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            Action(Icons.Rounded.MoreVert, "More", modifier = Modifier.fillMaxWidth()) { onMenu(true) }
+            DropdownMenu(expanded = menu, onDismissRequest = { onMenu(false) }) {
                 fun item(text: String, enabled: Boolean = true, f: () -> Unit): @Composable () -> Unit = {
                     DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = {
-                        menu = false
+                        onMenu(false)
                         f()
                     })
                 }
+                item("Save…") { actions.save() }()
+                if (onScenes != null) item("Scenes") { onScenes() }()
+                if (actions.tv) {
+                    item(if (preview.playing) "Pause" else "Play") { preview.toggle(preview.mode.takeIf { preview.playing } ?: PlayMode.ALL) }()
+                    item("Split") { editor.split() }()
+                    item("Undo", editor.canUndo) { editor.undo() }()
+                    item("Redo", editor.canRedo) { editor.redo() }()
+                }
+                HorizontalDivider()
                 item("Mark in") { editor.mark(isIn = true) }()
                 item("Mark out") { editor.mark(isIn = false) }()
                 item("Remove range", editor.markIn != null && editor.markOut != null) { editor.removeRange() }()
@@ -342,8 +397,13 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions) 
 
 @Composable
 private fun Action(icon: ImageVector, label: String, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
     Column(
-        modifier.pointerInput(enabled) { detectTapGestures { if (enabled) onClick() } }.padding(vertical = 4.dp),
+        modifier
+            .onFocusChanged { focused = it.isFocused }
+            .border(2.dp, if (focused) Color(0xFF4FC3F7) else Color.Transparent, RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, label, tint = if (enabled) Color.White else Color.Gray)
