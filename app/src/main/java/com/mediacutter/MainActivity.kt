@@ -118,29 +118,49 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). */
+    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). Several shared files: the first is opened, the rest appended. */
     private fun handle(intent: Intent?) {
-        val uri: Uri = when (intent?.action) {
-            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data
-            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        val uris: List<Uri> = when (intent?.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> listOfNotNull(intent.data)
+            Intent.ACTION_SEND -> listOfNotNull(
+                if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                },
+            )
+            Intent.ACTION_SEND_MULTIPLE -> if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
             } else {
                 @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_STREAM)
-            }
-            else -> null
-        } ?: return
-        openUri(uri, append = false)
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+            }.orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isEmpty()) return
+        openUri(uris[0], append = false, then = uris.drop(1))
     }
 
-    fun openUri(uri: Uri, append: Boolean) {
+    /** Opens [uri], or appends it with [append]; [then] are appended in order once it is open. */
+    fun openUri(uri: Uri, append: Boolean, then: List<Uri> = emptyList()) {
         app.appScope.launch {
             val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
+            val afterOpen = if (then.isEmpty()) null else ({ appendAll(then) })
             when {
                 path == null && append -> app.state.appendCopy(uri)
-                path == null -> app.state.openCopy(uri)
+                path == null -> app.state.openCopy(uri, afterOpen)
                 append -> app.state.append(path)
-                else -> app.state.open(path)
+                else -> app.state.open(path, afterOpen)
+            }
+        }
+    }
+
+    private fun appendAll(uris: List<Uri>) {
+        app.appScope.launch {
+            for (u in uris) {
+                val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, u) }
+                (if (path == null) app.state.appendCopy(u) else app.state.append(path))?.join()
             }
         }
     }

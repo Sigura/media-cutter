@@ -60,15 +60,16 @@ class AppState(private val app: MediaCutterApp) {
     }
 
     /** Opens [path] in the editor; a file that can't be edited says why and stays on the home screen. */
-    fun open(path: String) = startOpen(File(path).name, path = path, copyOf = null)
+    fun open(path: String, afterOpen: (() -> Unit)? = null) = startOpen(File(path).name, path = path, copyOf = null, afterOpen)
 
     /**
      * Opens a file the app can't reach by path: it is copied to the cache first (with progress and
      * Stop), and the cut is saved to shared storage. The copy is deleted when the editor closes.
      */
-    fun openCopy(uri: Uri) = startOpen("…", path = null, copyOf = uri)
+    fun openCopy(uri: Uri, afterOpen: (() -> Unit)? = null) = startOpen("…", path = null, copyOf = uri, afterOpen)
 
-    private fun startOpen(name: String, path: String?, copyOf: Uri?) {
+    /** [afterOpen] runs once the editor shows the file (shared files appended to it). */
+    private fun startOpen(name: String, path: String?, copyOf: Uri?, afterOpen: (() -> Unit)?) {
         openJob?.cancel()
         closeEditor()
         screen = Screen.Opening(name, 0f, copying = copyOf != null)
@@ -125,6 +126,7 @@ class AppState(private val app: MediaCutterApp) {
                     if (c != null) copies.add(c)
                     screen = Screen.Editing(editor)
                     if (draft != null && draft.sources.size > 1) reopenAppended(editor, draft)
+                    afterOpen?.invoke()
                 }
             }
         }
@@ -154,14 +156,14 @@ class AppState(private val app: MediaCutterApp) {
     }
 
     /** Appends another file to the cut being edited (todo §13.1, step 6). Same kind only: videos with videos. */
-    fun append(path: String) = startAppend(path, null)
+    fun append(path: String): Job? = startAppend(path, null)
 
     /** [append] for a file without a path: a cache copy, as in [openCopy]. */
-    fun appendCopy(uri: Uri) = startAppend(null, uri)
+    fun appendCopy(uri: Uri): Job? = startAppend(null, uri)
 
-    private fun startAppend(path: String?, copyOf: Uri?) {
-        val editor = (screen as? Screen.Editing)?.editor ?: return
-        app.appScope.launch {
+    private fun startAppend(path: String?, copyOf: Uri?): Job? {
+        val editor = (screen as? Screen.Editing)?.editor ?: return null
+        return app.appScope.launch {
             var copy: File? = null
             val o = try {
                 withContext(Dispatchers.IO) {
