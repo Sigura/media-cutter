@@ -56,3 +56,31 @@ Left:
 - Home: a cut closed with Back shows at once under *Cuts in progress*; long press removes it, *Undo* brings it back.
 - A save to a folder that can't be written to (SD card, another app's folder) names the folder in its message.
 - Tabletop layout on a foldable: the preview ends at the hinge, the layout follows the fold opening and closing.
+
+## 14. Fixes from the code review (2026-12-14)
+
+Order of work, one commit per item; `tools/pure-tests.sh` and `tools/typecheck/run.sh` after each.
+
+1. **Real build.** GitHub Actions workflow: `./gradlew assembleDebug testDebugUnitTest lintDebug` on every push, debug APK as an artifact. Fix what the first Gradle build reports.
+2. **Bugs**
+   1. Luma range: stretch limited-range Y (16–235) to 0–255 unless `KEY_COLOR_RANGE` says full; 10-bit output read as the high byte of each sample. Tests in `domain/`.
+   2. Picker URIs: `media.documents` and `downloads.documents` in `Paths.fromUri`; with no path, copy the stream to the cache, edit the copy, save to `Movies/MediaCutter` or `Pictures/MediaCutter`, delete the copy when the editor closes.
+   3. *Replace original*: trashed originals kept 7 days (time in the pending file), purged on start, listed on home with *Restore*.
+   4. Analysis that ends early: the remaining frames get the last picture, so the table is complete.
+   5. `MediaScannerConnection.scanFile` for the result, and for the original's path after *Replace original* and *Undo*.
+   6. Leftover `.part` files: saves in progress recorded in a file, leftovers deleted on start.
+   7. Manifest: `image/png` and `image/webp` only under `ACTION_EDIT` and `ACTION_SEND`.
+   8. *Each kept block as its own file*: `name.cut-01.ext`.
+3. **Device checks** with a test video (frame number burned in; mp4 with B-frames, mkv, webm, ts), fixed where confirmed:
+   1. One time base for the frame table, preview and saved file; debug `VideoFrameMetadataListener` logging a shown frame that differs from the requested one.
+   2. Export quality: bitrate from the source through `DefaultEncoderFactory` / `VideoEncoderSettings`; *Quality* in the save dialog (same as source / higher / smaller); HDR sources.
+   3. Sound the device can't decode: *Save without sound* in the failure message; *Without sound* checkbox in the save dialog.
+   4. Error texts: common Media3 error codes as plain sentences, the code in the log.
+   5. Foreground service for saves: notification with progress and *Cancel*; screen kept on while a save runs in the foreground.
+   6. Time to first timeline on a file over 2 GB; MP4 sample-table parser if slow.
+   7. Several hardware decoders at once (4K HEVC).
+   8. Thumbnail speed at frame zoom.
+   9. Scrubbing on long-GOP files; pause the player when the activity stops.
+4. **Smaller**: *static* and *blank* groups not divided by the longest-group rule; `setResult` with the saved URI for `ACTION_EDIT`; content descriptions on every icon button.
+
+Ideas, only after asking: a *Dataset clips* preset, an audio waveform, slow cross-dissolve detection.
