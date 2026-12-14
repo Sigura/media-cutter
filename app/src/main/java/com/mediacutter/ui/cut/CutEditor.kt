@@ -248,7 +248,7 @@ class CutEditor(
 
     /** The cut as it is now, for a save that runs on after further edits. */
     fun saveRequest(replaceOriginal: Boolean) =
-        SaveRequest(sources.map { it.file }, tables.toList(), cut, keyframeMode, replaceOriginal)
+        SaveRequest(sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode, replaceOriginal)
 
     // ------------------------------------------------------------------ scenes
 

@@ -268,7 +268,7 @@ class MainActivity : ComponentActivity() {
         if (editor.isVideo) {
             app.saves.saveVideo(r, onSaved)
         } else {
-            app.messages.show("Saving animations comes in the next step")
+            app.saves.saveAnimated(r, onSaved)
         }
     }
 }

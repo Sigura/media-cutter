@@ -7,14 +7,18 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.os.Build
 import com.mediacutter.data.anim.ApngAnim
 import com.mediacutter.data.anim.ApngInfo
+import com.mediacutter.data.anim.CanvasSource
 import com.mediacutter.data.anim.FileSource
 import com.mediacutter.data.anim.GifCodec
 import com.mediacutter.data.anim.GifIndex
 import com.mediacutter.data.anim.GifIndexInfo
 import com.mediacutter.data.anim.WebpAnim
+import com.mediacutter.data.anim.WebpEncoder
 import com.mediacutter.data.anim.WebpInfo
+import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -215,6 +219,47 @@ object Anim {
             super.close()
             saved?.recycle()
             src.close()
+        }
+    }
+}
+
+/**
+ * Composed canvases for the animated writers: one decoder per source, moving forward; a frame
+ * before the decoder's position, or past a later start frame, reopens it at [AnimInfo.startFor].
+ */
+class AnimCanvases(private val files: List<File>, private val infos: List<AnimInfo>) : CanvasSource, Closeable {
+    private val decoders = arrayOfNulls<AnimDecoder>(files.size)
+
+    override fun canvas(source: Int, frame: Int): IntArray {
+        val info = infos[source]
+        var d = decoders[source]
+        if (d == null || d.index > frame || d.index < info.startFor(frame) - 1) {
+            d?.close()
+            d = Anim.open(files[source], info, frame)
+            decoders[source] = d
+        }
+        while (d.index < frame) {
+            if (!d.next()) throw IOException("${files[source].name} has no frame ${frame + 1}")
+        }
+        return d.canvas
+    }
+
+    override fun close() {
+        for (d in decoders) d?.close()
+    }
+}
+
+/** Composed WebP frames through the platform encoder: lossless on API 30+, quality 100 below. */
+object PlatformWebpEncoder : WebpEncoder {
+    override fun encode(canvas: IntArray, width: Int, height: Int): ByteArray {
+        val b = Bitmap.createBitmap(canvas, width, height, Bitmap.Config.ARGB_8888)
+        try {
+            val out = ByteArrayOutputStream()
+            val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
+            if (!b.compress(format, 100, out)) throw IOException("The WebP encoder failed")
+            return out.toByteArray()
+        } finally {
+            b.recycle()
         }
     }
 }

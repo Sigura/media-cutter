@@ -19,10 +19,25 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.mediacutter.data.Messages
 import com.mediacutter.data.UiMessage
+import com.mediacutter.data.anim.ApngInput
+import com.mediacutter.data.anim.ApngWriter
+import com.mediacutter.data.anim.CutException
+import com.mediacutter.data.anim.FileSource
+import com.mediacutter.data.anim.GifInput
+import com.mediacutter.data.anim.GifWriter
+import com.mediacutter.data.anim.WebpInput
+import com.mediacutter.data.anim.WebpWriter
+import com.mediacutter.data.anim.WriteProgress
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.fs.Trash
+import com.mediacutter.data.media.AnimCanvases
+import com.mediacutter.data.media.AnimInfo
+import com.mediacutter.data.media.AnimKind
+import com.mediacutter.data.media.PlatformWebpEncoder
+import com.mediacutter.domain.AnimPlan
 import com.mediacutter.domain.Clip
 import com.mediacutter.domain.Cut
+import com.mediacutter.domain.FramePos
 import com.mediacutter.domain.ExportPlan
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.SaveNames
@@ -32,7 +47,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** One save in progress, shown over the editor and the home screen. */
 @Stable
@@ -48,6 +67,8 @@ class SaveTask(val name: String, private val onCancel: () -> Unit) {
 data class SaveRequest(
     val sources: List<File>,
     val tables: List<FrameTable>,
+    /** Per source, null for a video. */
+    val anims: List<AnimInfo?>,
     val cut: Cut,
     /** *No quality loss* (videos only). */
     val keyframes: Boolean,
@@ -145,6 +166,73 @@ class Saves(
                     finish(r, part, target, onSaved)
                 }
             }
+        }
+    }
+
+    /** Writes an animated cut with the GIF / WebP / APNG writers (todo §13.2) on the IO threads. */
+    fun saveAnimated(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
+        val frames = AnimPlan.keptFrames(r.cut)
+        if (frames.isEmpty()) {
+            messages.show("Everything is removed: there is nothing to save")
+            return
+        }
+        val infos = r.anims.map { it ?: return messages.show("Only animations can be joined with animations") }
+        if (infos.any { it.kind != infos[0].kind }) return messages.show("An animation can only be joined with one of the same format")
+        scope.launch { runAnimated(r, infos, frames, onSaved) }
+    }
+
+    private suspend fun runAnimated(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: (File, Boolean) -> Unit) {
+        val src = r.sources[0]
+        val dir = src.absoluteFile.parentFile ?: return messages.show("Can't save next to ${src.name}")
+        val kind = infos[0].kind
+        val target = withContext(Dispatchers.IO) { File(dir, SaveNames.cutName(src.name, kind.ext) { File(dir, it).exists() }) }
+        val part = File(target.path + ".part")
+        val stop = AtomicBoolean(false)
+        val task = SaveTask(target.name) { stop.set(true) }
+        running.add(task)
+        val progress = WriteProgress { k, total ->
+            task.progress = k / total.toFloat()
+            stop.get()
+        }
+        val done = try {
+            withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, part, progress) }
+            true
+        } catch (e: InterruptedException) {
+            false
+        } catch (e: CutException) {
+            messages.show(UiMessage(e.message ?: "This cut can't be saved", long = true))
+            false
+        } catch (e: IOException) {
+            Log.w(TAG, "Save of ${src.path} failed", e)
+            messages.show(UiMessage("Couldn't save ${target.name} (${e.message ?: e.javaClass.simpleName})", long = true))
+            false
+        } finally {
+            running.remove(task)
+        }
+        if (done) finish(r, part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
+    }
+
+    private fun writeAnimated(files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, part: File, progress: WriteProgress) {
+        val srcs = files.map { FileSource(it) }
+        try {
+            AnimCanvases(files, infos).use { canvases ->
+                when (kind) {
+                    AnimKind.GIF -> {
+                        val inputs = srcs.mapIndexed { i, s -> GifInput(s, infos[i].gif!!) }
+                        BufferedOutputStream(FileOutputStream(part)).use { GifWriter.write(inputs, GifWriter.plan(inputs, frames), canvases, it, progress) }
+                    }
+                    AnimKind.WEBP -> {
+                        val inputs = srcs.mapIndexed { i, s -> WebpInput(s, infos[i].webp!!) }
+                        WebpWriter.write(inputs, WebpWriter.plan(inputs, frames), canvases, PlatformWebpEncoder, part, progress)
+                    }
+                    AnimKind.APNG -> {
+                        val inputs = srcs.mapIndexed { i, s -> ApngInput(s, infos[i].apng!!) }
+                        BufferedOutputStream(FileOutputStream(part)).use { ApngWriter.write(inputs, ApngWriter.plan(inputs, frames), canvases, it, progress) }
+                    }
+                }
+            }
+        } finally {
+            srcs.forEach { it.close() }
         }
     }
 
