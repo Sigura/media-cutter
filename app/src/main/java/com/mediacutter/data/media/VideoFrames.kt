@@ -1,5 +1,6 @@
 package com.mediacutter.data.media
 
+import android.graphics.ImageFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
@@ -160,13 +161,17 @@ class VideoFrames(private val path: String) {
                 if (info.size > 0) {
                     val idx = table.frameAt(info.presentationTimeUs - table.baseUs)
                     if (idx >= next) {
+                        val full = colorRange(codec.getOutputFormat(outIx), format) == MediaFormat.COLOR_RANGE_FULL
                         codec.getOutputImage(outIx)?.use { img ->
                             val plane = img.planes[0]
                             val buf = plane.buffer
-                            val row = plane.rowStride
-                            val px = plane.pixelStride
                             val crop = img.cropRect
-                            Grey.sample(crop.width(), crop.height(), grey) { x, y -> buf.get((crop.top + y) * row + (crop.left + x) * px).toInt() and 0xff }
+                            // 10-bit output (P010) has two bytes per Y sample; 8-bit Y always has one.
+                            val sixteenBit = img.format == ImageFormat.YCBCR_P010 || plane.pixelStride == 2
+                            Grey.fromYPlane(
+                                crop.width(), crop.height(), crop.left, crop.top, plane.rowStride, plane.pixelStride,
+                                sixteenBit, full, grey,
+                            ) { buf.get(it).toInt() }
                         }
                         val m = Grey.mean(grey)
                         // Frames the decoder skipped repeat this picture.
@@ -192,6 +197,13 @@ class VideoFrames(private val path: String) {
             codec?.release()
             ex.release()
         }
+    }
+
+    /** The output's colour range, else the track's; limited when neither says. */
+    private fun colorRange(output: MediaFormat, track: MediaFormat): Int = when {
+        output.containsKey(MediaFormat.KEY_COLOR_RANGE) -> output.getInteger(MediaFormat.KEY_COLOR_RANGE)
+        track.containsKey(MediaFormat.KEY_COLOR_RANGE) -> track.getInteger(MediaFormat.KEY_COLOR_RANGE)
+        else -> MediaFormat.COLOR_RANGE_LIMITED
     }
 
     private fun videoTrack(ex: MediaExtractor): Int? =

@@ -25,6 +25,26 @@ object Grey {
         }
     }
 
+    /**
+     * Samples a decoder's Y plane ([w]×[h] from [left], [top]) into [out]. [byteAt] reads the
+     * plane's byte at an offset. With [sixteenBit] samples (P010: 10 bits in the top of a
+     * little-endian 16-bit word) only the high byte is read. Limited-range luma (16–235, the default
+     * when the format doesn't say full) is stretched to 0–255, so blank thresholds mean the same
+     * for every source.
+     */
+    inline fun fromYPlane(
+        w: Int, h: Int, left: Int, top: Int, rowStride: Int, pixelStride: Int,
+        sixteenBit: Boolean, fullRange: Boolean, out: ByteArray, byteAt: (Int) -> Int,
+    ) {
+        val high = if (sixteenBit) 1 else 0
+        sample(w, h, out) { x, y ->
+            val v = byteAt((top + y) * rowStride + (left + x) * pixelStride + high) and 0xff
+            if (fullRange) v else expandLimited(v)
+        }
+    }
+
+    fun expandLimited(y: Int): Int = (((y - 16) * 255 + 109) / 219).coerceIn(0, 255)
+
     /** Brightness of an ARGB pixel over black (transparent counts as black). */
     fun luma(argb: Int): Int {
         val a = argb ushr 24
