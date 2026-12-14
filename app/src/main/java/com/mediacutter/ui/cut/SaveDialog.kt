@@ -49,7 +49,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
     val ext = saveExtension(editor)
     var name by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(src, ext) {
-        name = withContext(Dispatchers.IO) { SaveNames.cutName(src.name, ext) { File(src.parentFile, it).exists() } }
+        name = withContext(Dispatchers.IO) { SaveNames.cutName(src.name, ext) { File(editor.saveDir, it).exists() } }
     }
     val result = editor.resultDurationUs()
     AlertDialog(
@@ -81,9 +81,13 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                         Text("Each kept block as its own file")
                     }
                 }
-                Row(Modifier.fillMaxWidth().clickable(enabled = !eachBlock) { replace = !replace }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = replace && !eachBlock, onCheckedChange = null, enabled = !eachBlock, modifier = Modifier.padding(12.dp))
-                    Text("Replace original (it goes to the trash, with Undo)", color = if (eachBlock) Color.Gray else Color.Unspecified)
+                if (editor.isCopy) {
+                    Text("Saved to ${editor.saveDir.path}", fontSize = 12.sp, color = Color(0xFFB0BAC5), modifier = Modifier.padding(top = 8.dp))
+                } else {
+                    Row(Modifier.fillMaxWidth().clickable(enabled = !eachBlock) { replace = !replace }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = replace && !eachBlock, onCheckedChange = null, enabled = !eachBlock, modifier = Modifier.padding(12.dp))
+                        Text("Replace original (it goes to the trash, with Undo)", color = if (eachBlock) Color.Gray else Color.Unspecified)
+                    }
                 }
             }
         },

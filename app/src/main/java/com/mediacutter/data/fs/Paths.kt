@@ -1,19 +1,25 @@
 package com.mediacutter.data.fs
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.util.Log
+import android.webkit.MimeTypeMap
 import java.io.File
+import java.io.IOException
 
 const val TAG = "MediaCutter"
 
 /**
  * File paths for URIs handed to the app (todo §13.1): the cut is saved next to its source, so the
  * editor works on paths, with all-files access as in Media Viewer. Knows `file://`, Media Viewer's
- * FileProvider (`root-path`), the external storage documents provider and MediaStore. Blocking.
+ * FileProvider (`root-path`), the external storage, media and downloads documents providers and
+ * MediaStore. A file with no path is copied to the cache ([copyToCache]). Blocking.
  */
 object Paths {
     private const val MEDIA_VIEWER_FILES = "com.mediaviewer.files"
@@ -30,12 +36,30 @@ object Paths {
             val segs = uri.pathSegments
             if (segs.size > 1 && segs[0] == "root") return "/" + segs.drop(1).joinToString("/")
         }
-        if (authority == "com.android.externalstorage.documents") {
-            val id = try {
-                DocumentsContract.getDocumentId(uri)
-            } catch (e: IllegalArgumentException) {
-                return null
+        val docId = if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.getDocumentId(uri) else null
+        if (authority == "com.android.providers.media.documents" && docId != null) {
+            val media = if (Build.VERSION.SDK_INT >= 29) {
+                try {
+                    MediaStore.getMediaUri(context, uri)
+                } catch (e: RuntimeException) {
+                    Log.w(TAG, "No media URI for $uri", e)
+                    null
+                }
+            } else {
+                null
             }
+            return (media ?: mediaStoreUri(docId))?.let { dataColumn(context, it) }
+        }
+        if (authority == "com.android.providers.downloads.documents" && docId != null) {
+            val rest = docId.substringAfter(':', "")
+            return when {
+                docId.startsWith("raw:") -> rest.takeIf { File(it).isFile }
+                docId.startsWith("msf:") -> rest.toLongOrNull()?.let { dataColumn(context, ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), it)) }
+                else -> docId.toLongOrNull()?.let { dataColumn(context, ContentUris.withAppendedId(Uri.parse("content://downloads/public_downloads"), it)) }
+            } ?: dataColumn(context, uri)
+        }
+        if (authority == "com.android.externalstorage.documents") {
+            val id = docId ?: return null
             val volume = id.substringBefore(':')
             val rel = id.substringAfter(':', "")
             val root = if (volume.equals("primary", ignoreCase = true)) {
@@ -46,6 +70,81 @@ object Paths {
             return if (rel.isEmpty()) root else "$root/$rel"
         }
         return dataColumn(context, uri)
+    }
+
+    /** The MediaStore item of a media documents id such as `video:123`. */
+    private fun mediaStoreUri(docId: String): Uri? {
+        val id = docId.substringAfter(':', "").toLongOrNull() ?: return null
+        val base = when (docId.substringBefore(':')) {
+            "video" -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            "image" -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            "document" -> MediaStore.Files.getContentUri("external")
+            else -> return null
+        }
+        return ContentUris.withAppendedId(base, id)
+    }
+
+    /** Where a cut of a file without a path is saved: `Movies/MediaCutter` or `Pictures/MediaCutter`. */
+    fun publicDir(video: Boolean): File = File(
+        Environment.getExternalStoragePublicDirectory(if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES),
+        "MediaCutter",
+    )
+
+    /** Copies of files without a path, one folder per copy so the copy keeps its name. */
+    fun copiesDir(context: Context): File = File(context.cacheDir, "opened")
+
+    /**
+     * Copies [uri] into [copiesDir] under its display name, for a file the app can't reach by path.
+     * Blocking; [isCancelled] is checked between chunks and throws [InterruptedException]. Returns
+     * the copy; a failed or cancelled copy is deleted.
+     */
+    fun copyToCache(context: Context, uri: Uri, isCancelled: () -> Boolean, progress: (Float) -> Unit): File {
+        val r = context.contentResolver
+        val (name, size) = nameAndSize(context, uri)
+        val safe = name?.replace('/', '_')?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+            ?: ("file." + (MimeTypeMap.getSingleton().getExtensionFromMimeType(r.getType(uri)) ?: "bin"))
+        val dir = File(copiesDir(context), System.nanoTime().toString())
+        if (!dir.mkdirs()) throw IOException("Can't create ${dir.path}")
+        val out = File(dir, safe)
+        try {
+            val input = r.openInputStream(uri) ?: throw IOException("The other app gave no data")
+            input.use { ins ->
+                out.outputStream().use { os ->
+                    val buf = ByteArray(1 shl 20)
+                    var done = 0L
+                    while (true) {
+                        if (isCancelled()) throw InterruptedException()
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        os.write(buf, 0, n)
+                        done += n
+                        if (size > 0) progress((done.toFloat() / size).coerceIn(0f, 1f))
+                    }
+                }
+            }
+            return out
+        } catch (e: Exception) {
+            dir.deleteRecursively()
+            throw e
+        }
+    }
+
+    /** The display name and size (-1 when unknown) a provider gives for [uri]. Blocking. */
+    fun nameAndSize(context: Context, uri: Uri): Pair<String?, Long> {
+        try {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return (if (c.isNull(0)) null else c.getString(0)) to (if (c.isNull(1)) -1L else c.getLong(1))
+            }
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "No name for $uri", e)
+        }
+        return null to -1L
+    }
+
+    /** Deletes a copy made by [copyToCache] (its folder too). Blocking. */
+    fun deleteCopy(context: Context, file: File) {
+        val dir = file.parentFile ?: return
+        if (dir.parentFile == copiesDir(context)) dir.deleteRecursively()
     }
 
     /** MediaStore and providers that still fill the `_data` column. */

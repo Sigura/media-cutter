@@ -34,6 +34,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 /** Analysis of one source: how far it got, and whether it waits for *Find scenes*. */
@@ -55,6 +56,13 @@ class CutEditor(
     private val onSettings: ((CutSettings) -> CutSettings) -> Unit,
     /** A single-file draft of [first], read on IO before the editor is built. */
     draft: Drafts.Draft? = null,
+    /**
+     * [first] is a cache copy of a file the app can't reach by path: no draft (it could never
+     * reopen), no *Replace original*, and the cut is saved to [saveDir] in shared storage.
+     */
+    val isCopy: Boolean = false,
+    /** Where cuts are saved: next to the first source, or the shared folder for a copy. */
+    val saveDir: File = first.file.absoluteFile.parentFile ?: File("/"),
 ) {
     val sources = mutableStateListOf(first)
     val tables = mutableStateListOf(firstTable)
@@ -255,8 +263,10 @@ class CutEditor(
     fun segmentDurationUs(s: Segment): Long = table(s.source).spanUs(s.first, s.last)
 
     /** The cut as it is now, for a save that runs on after further edits. */
-    fun saveRequest(replaceOriginal: Boolean) =
-        SaveRequest(sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode, replaceOriginal)
+    fun saveRequest(replaceOriginal: Boolean) = SaveRequest(
+        sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode,
+        replaceOriginal && !isCopy, saveDir,
+    )
 
     // ------------------------------------------------------------------ scenes
 
@@ -364,6 +374,7 @@ class CutEditor(
     private var draftJob: Job? = null
 
     private fun scheduleDraft() {
+        if (isCopy) return
         draftJob?.cancel()
         draftJob = scope.launch {
             delay(800)
@@ -375,6 +386,7 @@ class CutEditor(
 
     /** Saves the draft at once (on pause), or removes it when nothing is edited. */
     fun saveDraftNow(): Job {
+        if (isCopy) return Job().apply { complete() }
         val keys = keys()
         val c = cut
         val p = current
@@ -392,6 +404,7 @@ class CutEditor(
 
     /** Called after a save that consumed the edit: the draft goes. */
     fun dropDraft(): Job {
+        if (isCopy) return Job().apply { complete() }
         draftJob?.cancel()
         val k = keys()[0]
         return scope.launch(Dispatchers.IO) { drafts.remove(k) }

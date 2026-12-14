@@ -134,7 +134,8 @@ class MainActivity : ComponentActivity() {
         app.appScope.launch {
             val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
             when {
-                path == null -> app.messages.show("Can't find where this file is stored. Open it from a file manager or Media Viewer.")
+                path == null && append -> app.state.appendCopy(uri)
+                path == null -> app.state.openCopy(uri)
                 append -> app.state.append(path)
                 else -> app.state.open(path)
             }
@@ -215,7 +216,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Opening(s: Screen.Opening) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Reading ${s.name}…", color = Color.White)
+            Text(if (s.copying) "Copying ${s.name}…" else "Reading ${s.name}…", color = Color.White)
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
             TextButton(onClick = app.state::cancelOpening) { Text("Stop") }

@@ -7,8 +7,10 @@ import androidx.annotation.OptIn
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
@@ -47,6 +49,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.BufferedOutputStream
@@ -75,6 +78,8 @@ data class SaveRequest(
     /** *No quality loss* (videos only). */
     val keyframes: Boolean,
     val replaceOriginal: Boolean,
+    /** The folder the result goes to. */
+    val dir: File,
     /** Set for one file of *Each kept block as its own file*: named `name.part-NN.ext`. */
     val part: SavePart? = null,
 )
@@ -97,6 +102,29 @@ class Saves(
 ) {
     val running = mutableStateListOf<SaveTask>()
 
+    /** Source files read by saves in progress, with a count per file. */
+    private val inUse = mutableStateMapOf<File, Int>()
+
+    /** Runs [block] in the application scope; [files] count as in use from now until it ends. */
+    private fun launchReading(files: List<File>, block: suspend () -> Unit) {
+        for (f in files) inUse[f] = (inUse[f] ?: 0) + 1
+        scope.launch {
+            try {
+                block()
+            } finally {
+                for (f in files) {
+                    val n = (inUse[f] ?: 1) - 1
+                    if (n <= 0) inUse.remove(f) else inUse[f] = n
+                }
+            }
+        }
+    }
+
+    /** Suspends until no save reads any of [files] (a cache copy is deleted after that). */
+    suspend fun awaitUnused(files: List<File>) {
+        snapshotFlow { files.none { it in inUse } }.first { it }
+    }
+
     /**
      * Saves [r] as one file, or with [eachBlock] every kept block as its own file, one after the
      * other; cancelling one of them stops the rest. [onSaved] gets each final file and whether the
@@ -107,14 +135,14 @@ class Saves(
         val kept = r.cut.segments.filter { !it.removed }
         if (kept.isEmpty()) return messages.show("Everything is removed: there is nothing to save")
         val digits = maxOf(2, kept.size.toString().length)
-        scope.launch {
+        launchReading(r.sources) {
             for ((k, s) in kept.withIndex()) {
                 val one = r.copy(cut = Cut(listOf(s)), replaceOriginal = false, part = SavePart(k + 1, digits))
                 val cancelled = if (video) {
                     val clips = ExportPlan.clips(one.cut, one.tables::get, one.keyframes)
                     clips.isNotEmpty() && runVideo(one, clips, onSaved)
                 } else {
-                    val infos = animInfos(one) ?: return@launch
+                    val infos = animInfos(one) ?: return@launchReading
                     runAnimated(one, infos, AnimPlan.keptFrames(one.cut), onSaved)
                 }
                 if (cancelled) break
@@ -142,7 +170,7 @@ class Saves(
             messages.show("Everything is removed: there is nothing to save")
             return
         }
-        scope.launch { runVideo(r, clips, onSaved) }
+        launchReading(r.sources) { runVideo(r, clips, onSaved) }
     }
 
     private sealed interface Outcome {
@@ -154,8 +182,11 @@ class Saves(
     /** True when the user cancelled it. */
     private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: (File, Boolean) -> Unit): Boolean {
         val src = r.sources[0]
-        val dir = src.absoluteFile.parentFile ?: return false.also { messages.show("Can't save next to ${src.name}") }
-        val target = withContext(Dispatchers.IO) { File(dir, targetName(r, "mp4", dir)) }
+        val dir = r.dir
+        val target = withContext(Dispatchers.IO) {
+            dir.mkdirs()
+            File(dir, targetName(r, "mp4", dir))
+        }
         val part = File(target.path + ".part")
         val outcome = CompletableDeferred<Outcome>()
         val transformer = Transformer.Builder(context)
@@ -228,7 +259,7 @@ class Saves(
             return
         }
         val infos = animInfos(r) ?: return
-        scope.launch { runAnimated(r, infos, frames, onSaved) }
+        launchReading(r.sources) { runAnimated(r, infos, frames, onSaved) }
     }
 
     private fun animInfos(r: SaveRequest): List<AnimInfo>? {
@@ -240,9 +271,12 @@ class Saves(
     /** True when the user cancelled it. */
     private suspend fun runAnimated(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: (File, Boolean) -> Unit): Boolean {
         val src = r.sources[0]
-        val dir = src.absoluteFile.parentFile ?: return false.also { messages.show("Can't save next to ${src.name}") }
+        val dir = r.dir
         val kind = infos[0].kind
-        val target = withContext(Dispatchers.IO) { File(dir, targetName(r, kind.ext, dir)) }
+        val target = withContext(Dispatchers.IO) {
+            dir.mkdirs()
+            File(dir, targetName(r, kind.ext, dir))
+        }
         val part = File(target.path + ".part")
         val stop = AtomicBoolean(false)
         val task = SaveTask(target.name) { stop.set(true) }

@@ -5,6 +5,7 @@ import android.os.StrictMode
 import com.mediacutter.data.Messages
 import com.mediacutter.data.Settings
 import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.meta.MetaStore
 import com.mediacutter.data.save.Saves
@@ -32,9 +33,12 @@ class MediaCutterApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val started = System.currentTimeMillis()
         appScope.launch(Dispatchers.IO) {
             trash
             meta.prune()
+            // Copies of files without a path left by an editor the app was killed in.
+            Paths.copiesDir(this@MediaCutterApp).listFiles()?.forEach { if (it.lastModified() < started) it.deleteRecursively() }
         }
         if (BuildConfig.DEBUG) {
             // No main-thread disk I/O (Media Viewer README §8).
