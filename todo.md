@@ -34,15 +34,22 @@ Common rule: a kept frame is copied byte for byte with its delay unless it depen
 
 ### 13.3 Status (2026-12-14)
 
-Done, committed on `claude/media-cutter`, not yet tried on a device (no SDK in the build container):
+Steps 1–6 and the layouts of step 7 are done and committed on `claude/media-cutter`; what they do is in `docs/FEATURES.md`, `docs/USAGE.md` and `docs/ARCHITECTURE.md`. `tools/pure-tests.sh`: 73 tests pass; `tools/typecheck/run.sh`: 0 errors. Nothing has run on a device yet (no SDK in the build container).
 
-- Steps 1–3: model, scene detector, frame tables and analysis with cache, editor screen (timeline, preview, action bar, ⋮ menu, keys, scenes grid / panel, undo, drafts), home screen and Open with / Edit / Share. `tools/pure-tests.sh`: 58 tests pass; `tools/typecheck/run.sh`: 0 errors.
+Left:
 
-Left, in order:
+1. A Gradle build and a first run on a device.
+2. Open the PR to `master`.
+3. A foreground service for saves, if the device check below shows saves stop in the background.
 
-1. **Step 4, save video** (started: `MediaItem.ClippingConfiguration` stub added). To do: `data/save/Saves.kt` (tasks in `appScope`, progress through `Transformer.getProgress`, Cancel, `.part` then rename, `SaveNames.cutName`), `ui/cut/SaveDialog.kt` (mode Exact / No quality loss, *Replace original* through `Trash` with Undo, result length), wire it in `MainActivity.EditorHost` (now a placeholder message) and `Ctrl + S`; a *No quality loss* result whose `ExportResult.videoConversionProcess` isn't `CONVERSION_PROCESS_TRANSMUXED` is deleted and *Exact* offered. Clips: `ExportPlan.clips`, `setStartPositionUs` / `setEndPositionUs` (`C.TIME_END_OF_SOURCE` for the last frame), `setStartsAtKeyFrame` + `Composition.Builder.setTransmuxVideo/Audio` in keyframe mode. Stubs for `androidx.media3.transformer` (`Transformer` + `Builder` + `Listener`, `Composition` + `Builder`, `EditedMediaItem` + `Builder`, `EditedMediaItemSequence` + `Builder`, `ExportResult`, `ExportException`, `ProgressHolder`) from the 1.6.1 signatures. A *No quality loss* switch in ⋮ as well.
-2. **Step 5, animated save**: `GifWriter`, `WebpWriter`, `ApngWriter` as planned in §13.2, with round-trip tests through `GifCodec` / `WebpAnim` / `ApngAnim`; composition of the frame after a cut through `Anim.open`.
-3. **Step 6**: reorder blocks by drag (`Cut.move` exists, no UI yet), *Append file* in ⋮ (`AppState.append` and `CutActions.append` exist, no menu item yet), *Save each kept group as its own file* (`SaveNames.partName` exists).
-4. Docs: move finished parts into `docs/FEATURES.md`, `docs/USAGE.md`, `docs/ARCHITECTURE.md` (new in this repo) and out of this file; README. Open one PR to `master` (the repo has no GitHub remote yet).
+**verify** on a device:
 
-**verify** on a device: analysis decode speed, frame-exact seeking (table times = container time − first sample time, assumed equal to ExoPlayer and Transformer positions), `MediaMetadataRetriever` times for MPEG-TS, timeline smoothness at frame zoom, Transformer input for mkv / avi / ts, audio at cut points, saves surviving the app in the background (no foreground service yet), the animated writers in real viewers.
+- Analysis decode speed; frame-exact seeking (table times = container time − first sample time, assumed equal to ExoPlayer and Transformer positions); `MediaMetadataRetriever` times for MPEG-TS; timeline smoothness at frame zoom.
+- Transformer input for mkv / avi / ts; audio at cut points; *No quality loss* falling back to the *Save exact* offer.
+- The animated writers' output in Chrome, Firefox, the Android platform decoder and Media Viewer.
+- Saves surviving the app in the background (no foreground service yet).
+- *Each kept block as its own file*: the saves run one after another, names `name.part-NN.ext`, *Cancel* stops the rest.
+- Android TV: focus returns to the editor after ⋮ and after dialogs (Save, Sensitivity); the D-pad may not reach the scenes tiles in the wide layout.
+- Mouse: the right-click block menu opens at the pointer on the timeline.
+- Dragging tiles in the scenes grid (panel and sheet), including at the grid's edges.
+- Tabletop layout on a foldable: the preview ends at the hinge, the layout follows the fold opening and closing.
