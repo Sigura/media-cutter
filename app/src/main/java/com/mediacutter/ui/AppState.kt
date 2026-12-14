@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.mediacutter.MediaCutterApp
+import com.mediacutter.data.UiMessage
 import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.media.Opened
@@ -35,10 +36,22 @@ class AppState(private val app: MediaCutterApp) {
         private set
     private var openJob: Job? = null
 
-    fun refreshDrafts() {
+    /** Reloads the home screen's cuts in progress once [after] (a draft being written) is done. */
+    fun refreshDrafts(after: Job? = null) {
         app.appScope.launch {
-            drafts = withContext(Dispatchers.IO) { app.drafts.all() }
+            after?.join()
+            drafts = withContext(Dispatchers.IO) { app.drafts.all().filter { File(it.sources[0].path).isFile } }
         }
+    }
+
+    /** Forgets a cut in progress; the message offers it back. */
+    fun removeDraft(d: Drafts.Draft) {
+        refreshDrafts(app.appScope.launch(Dispatchers.IO) { app.drafts.remove(d.sources[0]) })
+        app.messages.show(
+            UiMessage("Removed ${File(d.sources[0].path).name} from cuts in progress", actionLabel = "Undo", onAction = {
+                refreshDrafts(app.appScope.launch(Dispatchers.IO) { app.drafts.put(d) })
+            }),
+        )
     }
 
     /** Opens [path] in the editor; a file that can't be edited says why and stays on the home screen. */
@@ -119,10 +132,10 @@ class AppState(private val app: MediaCutterApp) {
 
     fun closeEditor(keepDraft: Boolean = true) {
         val e = (screen as? Screen.Editing)?.editor ?: return
-        if (keepDraft) e.saveDraftNow()
+        val saved = if (keepDraft) e.saveDraftNow() else null
         e.close()
         screen = Screen.Home
-        refreshDrafts()
+        refreshDrafts(after = saved)
     }
 
     fun cancelOpening() {

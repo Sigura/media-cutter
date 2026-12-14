@@ -15,7 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -195,7 +195,11 @@ class MainActivity : ComponentActivity() {
                 Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
                 LazyColumn {
                     items(drafts, key = { it.sources[0].path }) { d ->
-                        Column(Modifier.fillMaxWidth().clickable { app.state.open(d.sources[0].path) }.padding(vertical = 10.dp)) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .combinedClickable(onLongClick = { app.state.removeDraft(d) }) { app.state.open(d.sources[0].path) }
+                                .padding(vertical = 10.dp),
+                        ) {
                             Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 File(d.sources[0].path).parent.orEmpty() + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(d.time)),
@@ -271,7 +275,7 @@ class MainActivity : ComponentActivity() {
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.
             if (replaced && open) app.state.closeEditor(keepDraft = false)
-            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) editor.dropDraft()
+            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.refreshDrafts(after = editor.dropDraft())
         }
         app.saves.save(r, editor.isVideo, eachBlock, onSaved)
     }

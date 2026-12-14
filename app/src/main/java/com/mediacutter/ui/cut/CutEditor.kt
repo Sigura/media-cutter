@@ -374,14 +374,14 @@ class CutEditor(
     fun keys(): List<SourceKey> = sources.map { SourceKey(it.path, it.size, it.mtime) }
 
     /** Saves the draft at once (on pause), or removes it when nothing is edited. */
-    fun saveDraftNow() {
+    fun saveDraftNow(): Job {
         val keys = keys()
         val c = cut
         val p = current
         // Scene boundaries alone are no edit: they come back from the cache.
         val edited = sources.size > 1 || c.segments.any { it.removed || it.boundary == BoundaryKind.USER } ||
             c.segments.zipWithNext().any { (a, b) -> !a.continuedBy(b) }
-        scope.launch(Dispatchers.IO) {
+        return scope.launch(Dispatchers.IO) {
             if (edited) {
                 drafts.put(Drafts.Draft(keys, CutCodec.encode(c), p.source, p.frame, System.currentTimeMillis()))
             } else {
@@ -391,10 +391,10 @@ class CutEditor(
     }
 
     /** Called after a save that consumed the edit: the draft goes. */
-    fun dropDraft() {
+    fun dropDraft(): Job {
         draftJob?.cancel()
         val k = keys()[0]
-        scope.launch(Dispatchers.IO) { drafts.remove(k) }
+        return scope.launch(Dispatchers.IO) { drafts.remove(k) }
     }
 
     /** Restores a draft whose files are all open and unchanged (multi-file drafts once all files are appended). */
