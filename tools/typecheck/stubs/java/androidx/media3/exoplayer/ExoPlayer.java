@@ -22,4 +22,5 @@ public interface ExoPlayer extends Player {
   boolean isReleased();
   void setSkipSilenceEnabled(boolean skipSilenceEnabled);
   boolean getSkipSilenceEnabled();
+  void setVideoFrameMetadataListener(androidx.media3.exoplayer.video.VideoFrameMetadataListener listener);
 }

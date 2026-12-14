@@ -2,6 +2,7 @@ package com.mediacutter.ui.cut
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -12,17 +13,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import com.mediacutter.BuildConfig
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.media.Anim
 import com.mediacutter.data.media.AnimDecoder
 import com.mediacutter.data.media.Source
 import com.mediacutter.domain.FramePos
+import com.mediacutter.domain.FrameTable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -76,6 +80,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
                     if (state == Player.STATE_READY) seekPending()
                 }
             })
+            if (BuildConfig.DEBUG) setVideoFrameMetadataListener(::checkShownFrame)
             prepare()
         }
     }
@@ -110,7 +115,27 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
         val p = pending ?: return
         pending = null
         lastSeek = SystemClock.uptimeMillis()
+        if (BuildConfig.DEBUG && !playing) requested = Requested(p, editor.table(p.source))
         pl.seekTo(p.source, midMs(p))
+    }
+
+    private class Requested(val pos: FramePos, val table: FrameTable)
+
+    /** Debug builds: the frame a paused seek asked for, checked against the frame rendered next. */
+    @Volatile
+    private var requested: Requested? = null
+
+    /**
+     * Debug builds, on the playback thread: logs when the frame shown after a seek isn't the one the
+     * frame table names (the table comes from the platform extractor, the player has its own).
+     */
+    private fun checkShownFrame(presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?) {
+        val r = requested ?: return
+        requested = null
+        val shown = r.table.frameAt(presentationTimeUs)
+        if (shown != r.pos.frame) {
+            Log.w(TAG, "Preview shows frame $shown at $presentationTimeUs µs for frame ${r.pos.frame} of source ${r.pos.source}")
+        }
     }
 
     private fun midMs(p: FramePos): Long {
