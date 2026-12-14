@@ -31,3 +31,18 @@ Common rule: a kept frame is copied byte for byte with its delay unless it depen
 - **APNG** (`ApngWriter`, pure Kotlin): signature, `IHDR` and the shared chunks copied, new `acTL` (kept frame count, loop count from the source), `fcTL` / `fdAT` renumbered; the first output frame's data is written as `IDAT`. A composed frame is encoded by our own PNG encoder in the source's colour type (RGBA8, RGB8, grey8, palette8 through the source `PLTE` / `tRNS`); a file with 16-bit or sub-byte samples that needs a composed frame can't be cut without loss and says so.
 
 **verify**: the writers' output in Chrome, Firefox, the Android platform decoder and Media Viewer.
+
+### 13.3 Status (2026-12-14)
+
+Done, committed on `claude/media-cutter`, not yet tried on a device (no SDK in the build container):
+
+- Steps 1–3: model, scene detector, frame tables and analysis with cache, editor screen (timeline, preview, action bar, ⋮ menu, keys, scenes grid / panel, undo, drafts), home screen and Open with / Edit / Share. `tools/pure-tests.sh`: 58 tests pass; `tools/typecheck/run.sh`: 0 errors.
+
+Left, in order:
+
+1. **Step 4, save video** (started: `MediaItem.ClippingConfiguration` stub added). To do: `data/save/Saves.kt` (tasks in `appScope`, progress through `Transformer.getProgress`, Cancel, `.part` then rename, `SaveNames.cutName`), `ui/cut/SaveDialog.kt` (mode Exact / No quality loss, *Replace original* through `Trash` with Undo, result length), wire it in `MainActivity.EditorHost` (now a placeholder message) and `Ctrl + S`; a *No quality loss* result whose `ExportResult.videoConversionProcess` isn't `CONVERSION_PROCESS_TRANSMUXED` is deleted and *Exact* offered. Clips: `ExportPlan.clips`, `setStartPositionUs` / `setEndPositionUs` (`C.TIME_END_OF_SOURCE` for the last frame), `setStartsAtKeyFrame` + `Composition.Builder.setTransmuxVideo/Audio` in keyframe mode. Stubs for `androidx.media3.transformer` (`Transformer` + `Builder` + `Listener`, `Composition` + `Builder`, `EditedMediaItem` + `Builder`, `EditedMediaItemSequence` + `Builder`, `ExportResult`, `ExportException`, `ProgressHolder`) from the 1.6.1 signatures. A *No quality loss* switch in ⋮ as well.
+2. **Step 5, animated save**: `GifWriter`, `WebpWriter`, `ApngWriter` as planned in §13.2, with round-trip tests through `GifCodec` / `WebpAnim` / `ApngAnim`; composition of the frame after a cut through `Anim.open`.
+3. **Step 6**: reorder blocks by drag (`Cut.move` exists, no UI yet), *Append file* in ⋮ (`AppState.append` and `CutActions.append` exist, no menu item yet), *Save each kept group as its own file* (`SaveNames.partName` exists).
+4. Docs: move finished parts into `docs/FEATURES.md`, `docs/USAGE.md`, `docs/ARCHITECTURE.md` (new in this repo) and out of this file; README. Open one PR to `master` (the repo has no GitHub remote yet).
+
+**verify** on a device: analysis decode speed, frame-exact seeking (table times = container time − first sample time, assumed equal to ExoPlayer and Transformer positions), `MediaMetadataRetriever` times for MPEG-TS, timeline smoothness at frame zoom, Transformer input for mkv / avi / ts, audio at cut points, saves surviving the app in the background (no foreground service yet), the animated writers in real viewers.
