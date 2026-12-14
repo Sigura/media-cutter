@@ -119,6 +119,14 @@ class Saves(
         }
     }
 
+    /** Why a save failed; a folder that can't be written to is the usual reason (SD cards, other apps' folders). */
+    private suspend fun failText(target: File, why: String): String =
+        if (withContext(Dispatchers.IO) { target.parentFile?.canWrite() == false }) {
+            "Couldn't save ${target.name}: ${target.parent} can't be written to"
+        } else {
+            "Couldn't save ${target.name} ($why)"
+        }
+
     private fun targetName(r: SaveRequest, ext: String, dir: File): String {
         val src = r.sources[0]
         val p = r.part ?: return SaveNames.cutName(src.name, ext) { File(dir, it).exists() }
@@ -193,7 +201,7 @@ class Saves(
                 if (r.keyframes) {
                     offerExact(r, "Couldn't save without quality loss ($why)", onSaved)
                 } else {
-                    messages.show(UiMessage("Couldn't save ${target.name} ($why)", long = true))
+                    messages.show(UiMessage(failText(target, why), long = true))
                 }
             }
             is Outcome.Done -> {
@@ -252,7 +260,7 @@ class Saves(
             false
         } catch (e: IOException) {
             Log.w(TAG, "Save of ${src.path} failed", e)
-            messages.show(UiMessage("Couldn't save ${target.name} (${e.message ?: e.javaClass.simpleName})", long = true))
+            messages.show(UiMessage(failText(target, e.message ?: e.javaClass.simpleName), long = true))
             false
         } finally {
             running.remove(task)
