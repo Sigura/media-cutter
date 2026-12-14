@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -179,6 +180,12 @@ class MainActivity : ComponentActivity() {
         val mime = arrayOf("video/*", "image/gif", "image/webp", "image/png", "image/apng")
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = false) } }
         val pickAppend = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = true) } }
+        // The screen stays on while a save runs with the app in front.
+        val saving = app.saves.busy
+        DisposableEffect(saving) {
+            if (saving) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             when (val s = app.state.screen) {
                 Screen.Home -> Home(onOpen = { pick.launch(mime) })
@@ -302,6 +309,7 @@ class MainActivity : ComponentActivity() {
         if (saving) {
             SaveDialog(editor, onSave = { replace, eachBlock, withoutSound ->
                 saving = false
+                askForNotifications()
                 save(editor, replace, eachBlock, withoutSound)
             }, onDismiss = { saving = false })
         }
@@ -318,6 +326,16 @@ class MainActivity : ComponentActivity() {
                 tabletopHinge = hinge?.bounds,
             )
         }
+    }
+
+    /** The save notification needs this on Android 13+; asked once, a refusal only hides the notification. */
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean("askedNotifications", false)) return
+        prefs.edit().putBoolean("askedNotifications", true).apply()
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
     }
 
     private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) {

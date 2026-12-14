@@ -105,7 +105,7 @@ data class SavePart(val index: Int, val digits: Int)
  * application scope, so leaving the editor doesn't stop it; it is written to `name.part` and renamed
  * when complete. *Replace original* keeps the original in [Trash] for 7 days. Results and errors are
  * messages, never dialogs.
- * **verify**: a save surviving the app in the background (no foreground service).
+ * [SaveService] keeps the process alive while a save runs.
  */
 @OptIn(UnstableApi::class)
 class Saves(
@@ -119,8 +119,15 @@ class Saves(
     /** Source files read by saves in progress, with a count per file. */
     private val inUse = mutableStateMapOf<File, Int>()
 
-    /** Runs [block] in the application scope; [files] count as in use from now until it ends. */
+    /** A save runs or is about to run its next file. */
+    val busy: Boolean get() = inUse.isNotEmpty() || running.isNotEmpty()
+
+    /**
+     * Runs [block] in the application scope; [files] count as in use from now until it ends. The
+     * foreground service keeps the process alive meanwhile.
+     */
     private fun launchReading(files: List<File>, block: suspend () -> Unit) {
+        SaveService.start(context)
         for (f in files) inUse[f] = (inUse[f] ?: 0) + 1
         scope.launch {
             try {
