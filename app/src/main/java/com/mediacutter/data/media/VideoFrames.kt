@@ -93,7 +93,8 @@ class VideoFrames(private val path: String) {
     /**
      * Decodes frames from [from] on and reports `diff` / `mean` of each through [chunk] about four
      * times a second: `chunk(first, diffs, means, analysedUpTo)`. Frames the decoder skips get the
-     * picture after them. Stops at [until] (exclusive) or the end.
+     * picture after them, frames after the decoder's last picture repeat it. Stops at [until]
+     * (exclusive).
      */
     fun analyse(
         table: FrameTable,
@@ -186,6 +187,17 @@ class VideoFrames(private val path: String) {
                 codec.releaseOutputBuffer(outIx, false)
                 if (eos) break
                 if (System.nanoTime() - lastFlush > 250_000_000L) flush()
+            }
+            // The decoder ended before [until] (samples it never output): the rest repeat the last
+            // picture, so the table is complete and isn't analysed again on every open.
+            val last = prev
+            if (next < until && last != null) {
+                val m = Grey.mean(last)
+                while (next < until) {
+                    if (next > start) diffs[next - 1 - start] = 0f
+                    means[next - start] = m
+                    next++
+                }
             }
             flush()
         } finally {
