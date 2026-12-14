@@ -36,6 +36,7 @@ class MediaCutterApp : Application() {
         val started = System.currentTimeMillis()
         appScope.launch(Dispatchers.IO) {
             trash
+            saves.purgeLeftoverParts()
             meta.prune()
             // Copies of files without a path left by an editor the app was killed in.
             Paths.copiesDir(this@MediaCutterApp).listFiles()?.forEach { if (it.lastModified() < started) it.deleteRecursively() }

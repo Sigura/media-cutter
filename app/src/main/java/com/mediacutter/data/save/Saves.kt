@@ -2,6 +2,7 @@ package com.mediacutter.data.save
 
 import android.content.Context
 import android.net.Uri
+import android.os.Process
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Stable
@@ -49,6 +50,7 @@ import com.mediacutter.domain.SaveNames
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -122,6 +124,53 @@ class Saves(
         }
     }
 
+    private val partsFile = File(context.filesDir, "saving.txt")
+    private val parts = HashSet<String>()
+
+    /** Keeps the list of `.part` files being written, with this process's id, on disk. */
+    @Synchronized
+    private fun track(part: File, writing: Boolean) {
+        if (writing) parts.add(part.path) else parts.remove(part.path)
+        writeParts()
+    }
+
+    private fun writeParts() {
+        try {
+            partsFile.writeText(parts.joinToString("\n") { "${Process.myPid()}\t$it" })
+        } catch (e: IOException) {
+            Log.w(TAG, "Can't save the list of saves in progress", e)
+        }
+    }
+
+    /** Deletes the `.part` files of saves an earlier process didn't finish. Blocking. */
+    @Synchronized
+    fun purgeLeftoverParts() {
+        val lines = try {
+            if (partsFile.exists()) partsFile.readLines() else return
+        } catch (e: IOException) {
+            Log.w(TAG, "Can't read the list of saves in progress", e)
+            return
+        }
+        for (line in lines) {
+            val pid = line.substringBefore('\t').toIntOrNull() ?: continue
+            val path = line.substringAfter('\t')
+            if (pid != Process.myPid() && path.endsWith(".part") && File(path).exists() && !File(path).delete()) {
+                Log.w(TAG, "Couldn't delete $path")
+            }
+        }
+        writeParts()
+    }
+
+    /** Runs [block] with [part] recorded as being written, so a kill leaves no stray `.part`. */
+    private suspend fun <T> withPart(part: File, block: suspend () -> T): T {
+        withContext(Dispatchers.IO) { track(part, true) }
+        try {
+            return block()
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { track(part, false) }
+        }
+    }
+
     /** Suspends until no save reads any of [files] (a cache copy is deleted after that). */
     suspend fun awaitUnused(files: List<File>) {
         snapshotFlow { files.none { it in inUse } }.first { it }
@@ -190,67 +239,69 @@ class Saves(
             File(dir, targetName(r, "mp4", dir))
         }
         val part = File(target.path + ".part")
-        val outcome = CompletableDeferred<Outcome>()
-        val transformer = Transformer.Builder(context)
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    outcome.complete(Outcome.Done(exportResult))
-                }
+        return withPart(part) {
+            val outcome = CompletableDeferred<Outcome>()
+            val transformer = Transformer.Builder(context)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        outcome.complete(Outcome.Done(exportResult))
+                    }
 
-                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                    outcome.complete(Outcome.Failed(exportException))
-                }
-            })
-            .build()
-        val task = SaveTask(target.name) {
-            transformer.cancel()
-            outcome.complete(Outcome.Cancelled)
-        }
-        running.add(task)
-        val poll = scope.launch {
-            val h = ProgressHolder()
-            while (true) {
-                if (transformer.getProgress(h) == Transformer.PROGRESS_STATE_AVAILABLE) task.progress = h.progress / 100f
-                delay(250)
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        outcome.complete(Outcome.Failed(exportException))
+                    }
+                })
+                .build()
+            val task = SaveTask(target.name) {
+                transformer.cancel()
+                outcome.complete(Outcome.Cancelled)
             }
-        }
-        val result = try {
-            transformer.start(composition(r, clips), part.path)
-            outcome.await()
-        } catch (e: IllegalArgumentException) {
-            Outcome.Failed(ExportException.createForUnexpected(e))
-        } catch (e: IllegalStateException) {
-            Outcome.Failed(ExportException.createForUnexpected(e))
-        } finally {
-            poll.cancel()
-            running.remove(task)
-        }
-        when (result) {
-            Outcome.Cancelled -> {
-                withContext(Dispatchers.IO) { part.delete() }
-                return true
-            }
-            is Outcome.Failed -> {
-                Log.w(TAG, "Save of ${src.path} failed", result.e)
-                withContext(Dispatchers.IO) { part.delete() }
-                val why = ExportException.getErrorCodeName(result.e.errorCode)
-                if (r.keyframes) {
-                    offerExact(r, "Couldn't save without quality loss ($why)", onSaved)
-                } else {
-                    messages.show(UiMessage(failText(target, why), long = true))
+            running.add(task)
+            val poll = scope.launch {
+                val h = ProgressHolder()
+                while (true) {
+                    if (transformer.getProgress(h) == Transformer.PROGRESS_STATE_AVAILABLE) task.progress = h.progress / 100f
+                    delay(250)
                 }
             }
-            is Outcome.Done -> {
-                // Transformer falls back to re-encoding when the streams can't be copied as they are.
-                if (r.keyframes && result.result.videoConversionProcess != ExportResult.CONVERSION_PROCESS_TRANSMUXED) {
+            val result = try {
+                transformer.start(composition(r, clips), part.path)
+                outcome.await()
+            } catch (e: IllegalArgumentException) {
+                Outcome.Failed(ExportException.createForUnexpected(e))
+            } catch (e: IllegalStateException) {
+                Outcome.Failed(ExportException.createForUnexpected(e))
+            } finally {
+                poll.cancel()
+                running.remove(task)
+            }
+            when (result) {
+                Outcome.Cancelled -> {
                     withContext(Dispatchers.IO) { part.delete() }
-                    offerExact(r, "This video can't be cut without re-encoding", onSaved)
-                } else {
-                    finish(r, part, target, onSaved)
+                    return@withPart true
+                }
+                is Outcome.Failed -> {
+                    Log.w(TAG, "Save of ${src.path} failed", result.e)
+                    withContext(Dispatchers.IO) { part.delete() }
+                    val why = ExportException.getErrorCodeName(result.e.errorCode)
+                    if (r.keyframes) {
+                        offerExact(r, "Couldn't save without quality loss ($why)", onSaved)
+                    } else {
+                        messages.show(UiMessage(failText(target, why), long = true))
+                    }
+                }
+                is Outcome.Done -> {
+                    // Transformer falls back to re-encoding when the streams can't be copied as they are.
+                    if (r.keyframes && result.result.videoConversionProcess != ExportResult.CONVERSION_PROCESS_TRANSMUXED) {
+                        withContext(Dispatchers.IO) { part.delete() }
+                        offerExact(r, "This video can't be cut without re-encoding", onSaved)
+                    } else {
+                        finish(r, part, target, onSaved)
+                    }
                 }
             }
+            false
         }
-        return false
     }
 
     /** Writes an animated cut with the GIF / WebP / APNG writers (todo §13.2) on the IO threads. */
@@ -280,32 +331,34 @@ class Saves(
             File(dir, targetName(r, kind.ext, dir))
         }
         val part = File(target.path + ".part")
-        val stop = AtomicBoolean(false)
-        val task = SaveTask(target.name) { stop.set(true) }
-        running.add(task)
-        val progress = WriteProgress { k, total ->
-            task.progress = k / total.toFloat()
-            stop.get()
+        return withPart(part) {
+            val stop = AtomicBoolean(false)
+            val task = SaveTask(target.name) { stop.set(true) }
+            running.add(task)
+            val progress = WriteProgress { k, total ->
+                task.progress = k / total.toFloat()
+                stop.get()
+            }
+            var cancelled = false
+            val done = try {
+                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, part, progress) }
+                true
+            } catch (e: InterruptedException) {
+                cancelled = true
+                false
+            } catch (e: CutException) {
+                messages.show(UiMessage(e.message ?: "This cut can't be saved", long = true))
+                false
+            } catch (e: IOException) {
+                Log.w(TAG, "Save of ${src.path} failed", e)
+                messages.show(UiMessage(failText(target, e.message ?: e.javaClass.simpleName), long = true))
+                false
+            } finally {
+                running.remove(task)
+            }
+            if (done) finish(r, part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
+            cancelled
         }
-        var cancelled = false
-        val done = try {
-            withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, part, progress) }
-            true
-        } catch (e: InterruptedException) {
-            cancelled = true
-            false
-        } catch (e: CutException) {
-            messages.show(UiMessage(e.message ?: "This cut can't be saved", long = true))
-            false
-        } catch (e: IOException) {
-            Log.w(TAG, "Save of ${src.path} failed", e)
-            messages.show(UiMessage(failText(target, e.message ?: e.javaClass.simpleName), long = true))
-            false
-        } finally {
-            running.remove(task)
-        }
-        if (done) finish(r, part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
-        return cancelled
     }
 
     private fun writeAnimated(files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, part: File, progress: WriteProgress) {
