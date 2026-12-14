@@ -33,7 +33,8 @@ data class SceneParams(
  *    over 0.5 s before and after, without i, 1)`;
  * 3. a frame with `mean < 12` or `> 245` is a boundary on both sides; runs of them are *blank* groups;
  * 4. a group whose median `diff` is under 0.4 is *static*;
- * 5. a group longer than the limit is divided into `ceil(length / limit)` equal parts (soft boundaries).
+ * 5. a group longer than the limit is divided into `ceil(length / limit)` equal parts (soft
+ *    boundaries); *static* and *blank* groups stay whole, so a long still is one tile.
  */
 object Scenes {
     const val HARD_MIN = 12f
@@ -110,7 +111,7 @@ object Scenes {
     ): List<SceneGroup> {
         val limitUs = (params.limitSec * 1_000_000).toLong()
         val span = spanUs(first, last)
-        if (limitUs <= 0 || span <= limitUs) return listOf(SceneGroup(first, last, label, kind))
+        if (limitUs <= 0 || span <= limitUs || label != GroupLabel.NONE) return listOf(SceneGroup(first, last, label, kind))
         val parts = minOf(ceil(span.toDouble() / limitUs).toInt(), last - first + 1)
         val startUs = spanUs(0, first - 1).let { if (first == 0) 0L else it }
         val out = ArrayList<SceneGroup>(parts)

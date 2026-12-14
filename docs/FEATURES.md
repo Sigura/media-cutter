@@ -32,7 +32,7 @@
 
 | Feature | Status |
 | --- | --- |
-| Scene detection from 64×64 grey frames: hard cuts, blank and static groups, long groups divided evenly | ✅ |
+| Scene detection from 64×64 grey frames: hard cuts, blank and static groups, long groups divided evenly (static and blank stay whole) | ✅ |
 | Sensitivity slider and longest-group limit regroup at once, without decoding again; a boundary you placed never moves | ✅ |
 | Analysis runs in the background with progress, cached per file; videos over 10 minutes wait for *Find scenes* | ✅ |
 | Scenes grid (panel or sheet): tiles with first / middle / last frame, tap removes, long press loops, *Select* for several | ✅ |

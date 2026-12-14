@@ -21,7 +21,7 @@ Removed blocks stay on the timeline, dimmed; *Hide removed* shrinks them to stub
 
 ### Scenes
 
-The app looks for scene changes in the background and splits the cut at them. Blank stretches (nearly black or white) and static ones get a badge, and a group longer than *Longest group* (5 s by default) is divided evenly. Videos longer than 10 minutes are analysed only when you tap *Find scenes*. *Sensitivity…* moves between fewer and more scenes and regroups at once; boundaries you placed yourself never move.
+The app looks for scene changes in the background and splits the cut at them. Blank stretches (nearly black or white) and static ones get a badge, and a group longer than *Longest group* (5 s by default) is divided evenly; static and blank groups stay whole. Videos longer than 10 minutes are analysed only when you tap *Find scenes*. *Sensitivity…* moves between fewer and more scenes and regroups at once; boundaries you placed yourself never move.
 
 *Scenes* shows the blocks as tiles (first, middle and last frame, length, badge): in a panel beside or under the preview on large screens, in a sheet over the preview on phones. Tap a tile to remove or restore it, long press to play it in a loop, tap its time to jump the timeline there, and drag its handle to move the block. *Select* removes or restores several at once; *All* / *None* picks every block or clears the pick.
 

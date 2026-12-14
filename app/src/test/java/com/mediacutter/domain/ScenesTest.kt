@@ -86,6 +86,20 @@ class ScenesTest {
     }
 
     @Test
+    fun staticAndBlankGroupsAreNotDivided() {
+        // 2 s of action, a 60 s still, 20 s of black, 2 s of action at 25 fps; limit 5 s.
+        val n = 50 + 1500 + 500 + 50
+        val d = FloatArray(n) { 2f }
+        val m = FloatArray(n) { 120f }
+        for (i in 50 until 1550) d[i] = 0.1f
+        d[49] = 40f
+        for (i in 1550 until 2050) m[i] = 5f
+        val g = Scenes.detect(table(25.0, d, m), SceneParams(limitSec = 5.0))
+        assertEquals(listOf(0 to 49, 50 to 1549, 1550 to 2049, 2050 to 2099), g.map { it.first to it.last })
+        assertEquals(listOf(GroupLabel.NONE, GroupLabel.STATIC, GroupLabel.BLANK, GroupLabel.NONE), g.map { it.label })
+    }
+
+    @Test
     fun divisionFollowsFrameTimesNotCounts() {
         // Variable frame rate: the first 100 frames last 4 s, the next 100 last 2 s; 6 s, limit 3 s.
         val times = LongArray(200) { if (it < 100) it * 40_000L else 4_000_000L + (it - 100) * 20_000L }
