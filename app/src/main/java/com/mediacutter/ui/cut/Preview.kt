@@ -172,10 +172,17 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
         mode = m
         val cut = editor.cut
         var i = editor.currentIndex
-        if (m == PlayMode.RESULT) {
-            i = cut.keptFrom(i)
+        val result = m == PlayMode.RESULT
+        // At the end of what this mode plays, playback starts over from the beginning.
+        val atEnd = editor.current.frame >= cut[i].last && cut.nextPlayed(i, skipRemoved = result) < 0
+        if (m == PlayMode.ALL && atEnd) {
+            i = 0
+            editor.seek(FramePos(cut[0].source, cut[0].first))
+        }
+        if (result) {
+            i = (if (atEnd) -1 else cut.keptFrom(i)).takeIf { it >= 0 } ?: cut.keptFrom(0)
             if (i < 0) return
-            if (i != editor.currentIndex) editor.seek(FramePos(cut[i].source, cut[i].first))
+            if (atEnd || i != editor.currentIndex) editor.seek(FramePos(cut[i].source, cut[i].first))
         }
         if (m == PlayMode.LOOP) {
             i = editor.selected.takeIf { it >= 0 } ?: i

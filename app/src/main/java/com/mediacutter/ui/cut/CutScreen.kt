@@ -296,7 +296,7 @@ private fun Transport(editor: CutEditor, preview: Preview) {
             preview.stopPlaying()
             editor.step(-1)
         }
-        IconButton(onClick = { preview.toggle(PlayMode.ALL) }) {
+        IconButton(onClick = { preview.toggle(preview.mode.takeIf { preview.playing } ?: PlayMode.ALL) }) {
             Icon(if (preview.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (preview.playing) "Pause" else "Play", tint = Color.White)
         }
         RepeatButton(Icons.Rounded.ChevronRight, "Frame forward") {
