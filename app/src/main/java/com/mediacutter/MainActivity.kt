@@ -19,6 +19,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -46,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -61,6 +63,7 @@ import androidx.core.content.ContextCompat
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.mediacutter.data.fs.Paths
+import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.ui.AppState
 import com.mediacutter.ui.Desktop
@@ -192,24 +195,50 @@ class MainActivity : ComponentActivity() {
             }
             Button(onClick = onOpen) { Text("Open a file") }
             val drafts = app.state.drafts
-            if (drafts.isNotEmpty()) {
-                Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
-                LazyColumn {
-                    items(drafts, key = { it.sources[0].path }) { d ->
-                        Column(
-                            Modifier.fillMaxWidth()
-                                .combinedClickable(onLongClick = { app.state.removeDraft(d) }) { app.state.open(d.sources[0].path) }
-                                .padding(vertical = 10.dp),
-                        ) {
-                            Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val trashed by produceState(emptyList<Trash.Ticket>()) {
+                withContext(Dispatchers.IO) { app.trash }.items.collect { value = it }
+            }
+            val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+            LazyColumn {
+                if (drafts.isNotEmpty()) item(key = "drafts") {
+                    Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+                items(drafts, key = { "d:" + it.sources[0].path }) { d ->
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .combinedClickable(onLongClick = { app.state.removeDraft(d) }) { app.state.open(d.sources[0].path) }
+                            .padding(vertical = 10.dp),
+                    ) {
+                        Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            File(d.sources[0].path).parent.orEmpty() + " · " + dates.format(Date(d.time)),
+                            color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (trashed.isNotEmpty()) item(key = "trash") {
+                    Text("Replaced originals (kept 7 days)", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp))
+                }
+                items(trashed, key = { "t:" + it.trashed }) { t ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(File(t.original).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                File(d.sources[0].path).parent.orEmpty() + " · " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(d.time)),
+                                File(t.original).parent.orEmpty() + " · until " + dates.format(Date(t.time + Trash.KEEP_MS)),
                                 color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        TextButton(onClick = { restore(t) }) { Text("Restore") }
                     }
                 }
             }
+        }
+    }
+
+    private fun restore(t: Trash.Ticket) {
+        app.appScope.launch {
+            val back = withContext(Dispatchers.IO) { app.trash.restore(t) }
+            app.messages.show(if (back != null) "Restored ${back.name}" else "Couldn't restore ${File(t.original).name}")
         }
     }
 

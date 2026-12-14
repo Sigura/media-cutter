@@ -90,7 +90,8 @@ data class SavePart(val index: Int, val digits: Int)
 /**
  * Saves cuts as new files next to the first source (todo §13.1, step 4). Every save runs in the
  * application scope, so leaving the editor doesn't stop it; it is written to `name.part` and renamed
- * when complete. Results and errors are messages, never dialogs.
+ * when complete. *Replace original* keeps the original in [Trash] for 7 days. Results and errors are
+ * messages, never dialogs.
  * **verify**: a save surviving the app in the background (no foreground service).
  */
 @OptIn(UnstableApi::class)
@@ -362,16 +363,15 @@ class Saves(
         onSaved(final, true)
         messages.show(
             UiMessage(
-                "Saved ${final.name}, the original is in the trash",
+                "Saved ${final.name}; the original is kept in the trash for 7 days",
                 actionLabel = "Undo",
                 onAction = {
                     scope.launch(Dispatchers.IO) {
                         // The result keeps its cut name, the original gets its own back.
                         if (final != target) final.renameTo(target)
-                        if (!trash.restore(ticket)) messages.show("Couldn't restore ${src.name}")
+                        if (trash.restore(ticket) == null) messages.show("Couldn't restore ${src.name}")
                     }
                 },
-                onDismiss = { scope.launch(Dispatchers.IO) { trash.purge(ticket) } },
             ),
         )
     }
