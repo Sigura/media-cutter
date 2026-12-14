@@ -27,6 +27,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import com.mediacutter.data.Messages
 import com.mediacutter.data.UiMessage
+import com.mediacutter.data.exportErrorText
 import com.mediacutter.data.anim.ApngInput
 import com.mediacutter.data.anim.ApngWriter
 import com.mediacutter.data.anim.CutException
@@ -302,9 +303,9 @@ class Saves(
                     return@withPart true
                 }
                 is Outcome.Failed -> {
-                    Log.w(TAG, "Save of ${src.path} failed", result.e)
+                    Log.w(TAG, "Save of ${src.path} failed: ${ExportException.getErrorCodeName(result.e.errorCode)}", result.e)
                     withContext(Dispatchers.IO) { part.delete() }
-                    val why = ExportException.getErrorCodeName(result.e.errorCode)
+                    val why = exportErrorText(result.e.errorCode)
                     if (r.keyframes) {
                         offerExact(r, "Couldn't save without quality loss ($why)", onSaved)
                     } else if (r.hasSound && !r.withoutSound && result.e.errorCode in SOUND_SUSPECTS) {

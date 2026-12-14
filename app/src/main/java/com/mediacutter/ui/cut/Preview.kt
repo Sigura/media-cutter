@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.mediacutter.BuildConfig
 import com.mediacutter.data.fs.TAG
+import com.mediacutter.data.playbackErrorText
 import com.mediacutter.data.media.Anim
 import com.mediacutter.data.media.AnimDecoder
 import com.mediacutter.data.media.Source
@@ -71,8 +72,8 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
             setMediaItems(editor.sources.map { MediaItem.fromUri(Uri.fromFile(it.file)) })
             addListener(object : Player.Listener {
                 override fun onPlayerError(e: PlaybackException) {
-                    Log.w(TAG, "Preview error", e)
-                    error = "This device can't play this video (${e.errorCodeName})."
+                    Log.w(TAG, "Preview error ${e.errorCodeName}", e)
+                    error = playbackErrorText(e.errorCode)
                     stopPlaying()
                 }
 

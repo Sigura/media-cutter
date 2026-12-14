@@ -1,5 +1,11 @@
 package androidx.media3.transformer;
 public final class ExportException extends Exception {
+  public static final int ERROR_CODE_IO_NETWORK_CONNECTION_FAILED = 2001;
+  public static final int ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT = 2002;
+  public static final int ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE = 2003;
+  public static final int ERROR_CODE_IO_BAD_HTTP_STATUS = 2004;
+  public static final int ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED = 2007;
+  public static final int ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE = 2008;
   public static final int ERROR_CODE_UNSPECIFIED = 1000;
   public static final int ERROR_CODE_FAILED_RUNTIME_CHECK = 1001;
   public static final int ERROR_CODE_IO_UNSPECIFIED = 2000;
