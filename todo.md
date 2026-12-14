@@ -48,7 +48,7 @@ Left:
 - Transformer input for mkv / avi / ts; audio at cut points; *No quality loss* falling back to the *Save exact* offer.
 - The animated writers' output in Chrome, Firefox, the Android platform decoder and Media Viewer.
 - Saves surviving the app in the background (no foreground service yet).
-- *Each kept block as its own file*: the saves run one after another, names `name.part-NN.ext`, *Cancel* stops the rest.
+- *Each kept block as its own file*: the saves run one after another, names `name.cut-NN.ext`, *Cancel* stops the rest.
 - Android TV: focus returns to the editor after ⋮ and after dialogs (Save, Sensitivity); the D-pad may not reach the scenes tiles in the wide layout.
 - Mouse: the right-click block menu opens at the pointer on the timeline.
 - Dragging tiles in the scenes grid (panel and sheet), including at the grid's edges.

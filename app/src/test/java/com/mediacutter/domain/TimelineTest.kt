@@ -79,7 +79,9 @@ class TimelineTest {
         val taken = setOf("clip.cut.mp4", "clip.cut-2.mp4.part")
         assertEquals("clip.cut-3.mp4", SaveNames.cutName("clip.mkv", "mp4", taken::contains))
         assertEquals("clip.cut.mp4", SaveNames.cutName("clip.cut-2.mp4", "mp4") { false })
-        assertEquals("anim.part-03.gif", SaveNames.partName("anim.gif", "gif", 3, 2) { false })
+        assertEquals("anim.cut-03.gif", SaveNames.partName("anim.gif", "gif", 3, 2) { false })
+        assertEquals("anim.cut-03-2.gif", SaveNames.partName("anim.gif", "gif", 3, 2) { it == "anim.cut-03.gif" })
+        assertEquals("anim", SaveNames.baseOf("anim.cut-03-2.gif"))
     }
 
     @Test

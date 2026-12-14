@@ -60,7 +60,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
         text = {
             Column {
                 Text(
-                    if (eachBlock) "$kept files: ${SaveNames.baseOf(src.name)}.part-${"1".padStart(maxOf(2, kept.toString().length), '0')}.$ext, …" else name ?: "…",
+                    if (eachBlock) "$kept files: ${SaveNames.baseOf(src.name)}.cut-${"1".padStart(maxOf(2, kept.toString().length), '0')}.$ext, …" else name ?: "…",
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Text(

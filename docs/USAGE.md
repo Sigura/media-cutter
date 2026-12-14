@@ -66,7 +66,7 @@ The D-pad steps frames (`←` / `→`) and jumps between boundaries (`↑` / `�
 
 - **Exact** (videos): cuts at the frames you chose; the video is re-encoded to `.mp4`.
 - **No quality loss** (videos): cuts move to the nearest keyframes and the streams are copied. If the video can't be cut that way, the app says so and offers *Exact*.
-- **Each kept block as its own file**: one file per kept block, `name.part-01.ext`, `name.part-02.ext`, ….
+- **Each kept block as its own file**: one file per kept block, `name.cut-01.ext`, `name.cut-02.ext`, ….
 - **Replace original**: the original goes to the trash; the message after the save has *Undo*.
 
 Animations are saved in their own format: GIF as GIF, WebP as WebP, APNG as APNG. Kept frames are copied as they are; only the frame after each cut is redrawn.

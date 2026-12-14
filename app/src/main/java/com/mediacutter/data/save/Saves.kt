@@ -83,7 +83,7 @@ data class SaveRequest(
     val replaceOriginal: Boolean,
     /** The folder the result goes to. */
     val dir: File,
-    /** Set for one file of *Each kept block as its own file*: named `name.part-NN.ext`. */
+    /** Set for one file of *Each kept block as its own file*: named `name.cut-NN.ext`. */
     val part: SavePart? = null,
 )
 

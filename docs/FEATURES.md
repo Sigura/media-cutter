@@ -46,7 +46,7 @@
 | Video, *Exact*: cuts at the chosen frames, re-encoded with Media3 Transformer | ◐ mkv / avi / ts input and audio at cut points not checked |
 | Video, *No quality loss*: cuts move to keyframes and the streams are copied; when that isn't possible the app says so and offers *Exact* | ◐ not checked on a device |
 | GIF, WebP and APNG writers: kept frames copied byte for byte, the frame after a cut composed into a full frame | ◐ output not checked in browsers and the Android decoder |
-| *Each kept block as its own file* (`name.part-01.ext`, …) | ✅ |
+| *Each kept block as its own file* (`name.cut-01.ext`, …) | ✅ |
 | *Replace original*: the original goes to the trash, with *Undo* | ✅ |
 | Saves run in the app's scope with progress and *Cancel*, so leaving the editor doesn't stop them | ◐ no foreground service: a save may stop when the app is in the background |
 | APNG with 16-bit or sub-byte samples where a frame must be composed | ❌ refused with a message (can't be cut without loss) |

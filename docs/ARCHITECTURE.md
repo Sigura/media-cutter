@@ -35,7 +35,7 @@ On opening, `Sources` builds the frame table without decoding: `MediaExtractor` 
 
 ## Saving
 
-`ExportPlan` turns the kept segments into clips: frame ranges with start and end times, moved to keyframes for *No quality loss*. `SaveNames` picks `name.cut.ext` or `name.part-NN.ext`. `Saves` runs every save in the application scope, so leaving the editor doesn't stop it, writes to `name.part`, and renames it when complete; *Replace original* moves the original through `Trash`, with *Undo*.
+`ExportPlan` turns the kept segments into clips: frame ranges with start and end times, moved to keyframes for *No quality loss*. `SaveNames` picks `name.cut.ext` or `name.cut-NN.ext`. `Saves` runs every save in the application scope, so leaving the editor doesn't stop it, writes to `name.part`, and renames it when complete; *Replace original* moves the original through `Trash`, with *Undo*.
 
 - **Video.** One clipped `EditedMediaItem` per clip in one `EditedMediaItemSequence`, exported by Media3 Transformer. In keyframe mode the composition transmuxes; when `ExportResult` reports that the video was not transmuxed, or the export fails, the file is deleted and a message offers *Save exact*.
 - **Animations.** `AnimPlan` decides per kept frame whether its bytes can be copied or it must be composed. A frame is composed when the canvas under it differs from the source's (the first frame after a cut, and frames after it until the canvas matches again). `AnimCanvases` composes those frames from the source; `GifWriter` (own LZW and palette), `WebpWriter` (platform WebP encoder for composed frames) and `ApngWriter` (own PNG encoder) write the file. Details in [todo.md](../todo.md) §13.2.

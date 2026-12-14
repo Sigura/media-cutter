@@ -48,7 +48,7 @@ object ExportPlan {
 
 /** File names for a save (todo §13.1): `name.cut.ext`, then `name.cut-2.ext`, … next to the source. */
 object SaveNames {
-    private val CUT_SUFFIX = Regex("""\.cut(-\d+)?$""")
+    private val CUT_SUFFIX = Regex("""\.cut(-\d+){0,2}$""")
 
     fun baseOf(name: String): String {
         val dot = name.lastIndexOf('.')
@@ -67,13 +67,13 @@ object SaveNames {
         }
     }
 
-    /** One file per kept group (todo §13.1, step 6): `name.part-01.ext`, … numbered like [cutName] when taken. */
+    /** One file per kept group (todo §13.1, step 6): `name.cut-01.ext`, …, then `name.cut-01-2.ext` when taken. */
     fun partName(sourceName: String, ext: String, index: Int, digits: Int, taken: (String) -> Boolean): String {
         val base = baseOf(sourceName)
         val num = index.toString().padStart(digits, '0')
         var n = 1
         while (true) {
-            val name = if (n == 1) "$base.part-$num.$ext" else "$base.part-$num-$n.$ext"
+            val name = if (n == 1) "$base.cut-$num.$ext" else "$base.cut-$num-$n.$ext"
             if (!taken(name) && !taken("$name.part")) return name
             n++
         }
