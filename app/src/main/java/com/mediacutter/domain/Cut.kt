@@ -1,0 +1,237 @@
+package com.mediacutter.domain
+
+/** What starts a segment: the start of a source, a scene cut, an even division of a long group, or the user. */
+enum class BoundaryKind { START, HARD, SOFT, USER }
+
+/** Badge of a segment from the scene detector. */
+enum class GroupLabel { NONE, STATIC, BLANK }
+
+/** A frame of a source: [source] is an index into the editor's list of files. */
+data class FramePos(val source: Int, val frame: Int)
+
+/** Frames [first]..[last] (inclusive) of [source]. */
+data class Segment(
+    val source: Int,
+    val first: Int,
+    val last: Int,
+    val removed: Boolean = false,
+    val boundary: BoundaryKind = BoundaryKind.START,
+    val label: GroupLabel = GroupLabel.NONE,
+) {
+    init {
+        require(first in 0..last) { "bad segment $first..$last" }
+    }
+
+    val frames: Int get() = last - first + 1
+    operator fun contains(p: FramePos) = p.source == source && p.frame in first..last
+
+    /** [next] goes on right after this one in the same source. */
+    fun continuedBy(next: Segment) = next.source == source && next.first == last + 1
+}
+
+/**
+ * The edit (todo §13.1): segments in output order. Every operation returns a new cut; an
+ * operation that doesn't apply returns the same instance, so callers can skip an undo step.
+ */
+class Cut(val segments: List<Segment>) {
+    init {
+        require(segments.isNotEmpty())
+    }
+
+    val size: Int get() = segments.size
+    operator fun get(i: Int) = segments[i]
+
+    /** The segment holding [p], or -1. */
+    fun indexOf(p: FramePos): Int = segments.indexOfFirst { p in it }
+
+    val keptFrames: Int get() = segments.sumOf { if (it.removed) 0 else it.frames }
+    val sources: Set<Int> get() = segments.mapTo(LinkedHashSet()) { it.source }
+
+    /** Splits the segment holding [p] so that a new segment, a user boundary, starts at [p]. */
+    fun split(p: FramePos): Cut {
+        val i = indexOf(p)
+        if (i < 0 || segments[i].first == p.frame) return this
+        val s = segments[i]
+        return replace(i, i, listOf(s.copy(last = p.frame - 1), s.copy(first = p.frame, boundary = BoundaryKind.USER)))
+    }
+
+    fun setRemoved(i: Int, removed: Boolean): Cut =
+        if (i !in segments.indices || segments[i].removed == removed) this else replace(i, i, listOf(segments[i].copy(removed = removed)))
+
+    fun setRemoved(indices: Collection<Int>, removed: Boolean): Cut {
+        if (indices.none { it in segments.indices && segments[it].removed != removed }) return this
+        return Cut(segments.mapIndexed { i, s -> if (i in indices) s.copy(removed = removed) else s })
+    }
+
+    fun toggle(i: Int): Cut = if (i !in segments.indices) this else setRemoved(i, !segments[i].removed)
+
+    /** Removes frames [from]..[to] of [source] (either order), splitting where needed. */
+    fun removeRange(source: Int, from: Int, to: Int): Cut {
+        val a = minOf(from, to)
+        val b = maxOf(from, to)
+        val c = split(FramePos(source, a)).split(FramePos(source, b + 1))
+        val hit = c.segments.indices.filter { c[it].source == source && c[it].first >= a && c[it].last <= b }
+        val out = c.setRemoved(hit, true)
+        return if (out.sameAs(this)) this else out
+    }
+
+    /** Removes everything before [p] in output order; [p] stays. */
+    fun removeBefore(p: FramePos): Cut {
+        val c = split(p)
+        val i = c.indexOf(p)
+        if (i <= 0) return this
+        val out = c.setRemoved((0 until i).toList(), true)
+        return if (out.sameAs(this)) this else out
+    }
+
+    /** Removes everything after [p] in output order; [p] stays. */
+    fun removeAfter(p: FramePos): Cut {
+        val c = split(FramePos(p.source, p.frame + 1))
+        val i = c.indexOf(p)
+        if (i < 0 || i == c.size - 1) return this
+        val out = c.setRemoved((i + 1 until c.size).toList(), true)
+        return if (out.sameAs(this)) this else out
+    }
+
+    /** Whether the boundary before segment [i] can be dragged: its neighbour before goes on in the same source. */
+    fun movable(i: Int) = i in 1 until size && segments[i - 1].continuedBy(segments[i])
+
+    /** The frame range the boundary before segment [i] can move in (the new first frame of [i]). */
+    fun boundaryRange(i: Int): IntRange =
+        if (!movable(i)) IntRange.EMPTY else (segments[i - 1].first + 1)..segments[i].last
+
+    /** Moves the boundary before segment [i] so that [i] starts at [newFirst]; it becomes a user boundary. */
+    fun moveBoundary(i: Int, newFirst: Int): Cut {
+        if (!movable(i)) return this
+        val f = newFirst.coerceIn(boundaryRange(i))
+        val a = segments[i - 1]
+        val b = segments[i]
+        if (f == b.first && b.boundary == BoundaryKind.USER) return this
+        return replace(i - 1, i, listOf(a.copy(last = f - 1), b.copy(first = f, boundary = BoundaryKind.USER)))
+    }
+
+    /** Merges segment [i] with the next one when it goes on in the same source; [i]'s state wins. */
+    fun mergeWithNext(i: Int): Cut {
+        if (!movable(i + 1)) return this
+        val a = segments[i]
+        val b = segments[i + 1]
+        return replace(i, i + 1, listOf(a.copy(last = b.last, label = if (a.label == b.label) a.label else GroupLabel.NONE)))
+    }
+
+    /** Moves segment [from] to position [to] (an index in the result). */
+    fun move(from: Int, to: Int): Cut {
+        if (from !in segments.indices || to !in segments.indices || from == to) return this
+        val l = segments.toMutableList()
+        l.add(to, l.removeAt(from))
+        return Cut(l)
+    }
+
+    /** Appends all frames of another source as one segment. */
+    fun append(source: Int, frames: Int): Cut =
+        if (frames <= 0) this else Cut(segments + Segment(source, 0, frames - 1, boundary = BoundaryKind.START))
+
+    /** Removes every segment with [label]. */
+    fun removeAll(label: GroupLabel): Cut = setRemoved(segments.indices.filter { segments[it].label == label }, true)
+
+    /**
+     * Applies scene groups of [source] (todo §13.1, rule 6): runs of segments that the user hasn't
+     * separated are joined, then split at the groups' boundaries again. A boundary stays when it is
+     * the user's, when the segments on both sides differ in removed state, or when they don't go on
+     * in the source (reordered or another file). Groups need not cover the whole source; frames
+     * from [analysed] on get no label.
+     */
+    fun regroup(source: Int, groups: List<SceneGroup>, analysed: Int): Cut {
+        val pieces = ArrayList<Segment>()
+        for (s in segments) {
+            val prev = pieces.lastOrNull()
+            if (prev != null && s.source == source && prev.continuedBy(s) && prev.removed == s.removed &&
+                s.boundary != BoundaryKind.USER && s.boundary != BoundaryKind.START
+            ) {
+                pieces[pieces.size - 1] = prev.copy(last = s.last)
+            } else {
+                pieces.add(s)
+            }
+        }
+        val starts = groups.filter { it.first > 0 }
+        val out = ArrayList<Segment>()
+        for (p in pieces) {
+            if (p.source != source) {
+                out.add(p)
+                continue
+            }
+            var first = p.first
+            var kind = p.boundary
+            for (g in starts) {
+                if (g.first <= first || g.first > p.last) continue
+                out.add(p.copy(first = first, last = g.first - 1, boundary = kind, label = labelOf(groups, first, g.first - 1, analysed)))
+                first = g.first
+                kind = g.kind
+            }
+            out.add(p.copy(first = first, boundary = kind, label = labelOf(groups, first, p.last, analysed)))
+        }
+        val c = Cut(out)
+        return if (c.sameAs(this)) this else c
+    }
+
+    private fun labelOf(groups: List<SceneGroup>, first: Int, last: Int, analysed: Int): GroupLabel {
+        val mid = (first + last) / 2
+        if (mid >= analysed) return GroupLabel.NONE
+        return groups.firstOrNull { mid in it.first..it.last }?.label ?: GroupLabel.NONE
+    }
+
+    private fun replace(from: Int, to: Int, with: List<Segment>): Cut {
+        val l = ArrayList<Segment>(segments.size + with.size)
+        l.addAll(segments.subList(0, from))
+        l.addAll(with)
+        l.addAll(segments.subList(to + 1, segments.size))
+        return Cut(l)
+    }
+
+    fun sameAs(other: Cut) = segments == other.segments
+
+    override fun equals(other: Any?) = other is Cut && sameAs(other)
+    override fun hashCode() = segments.hashCode()
+    override fun toString() = segments.joinToString(" ") { "${it.source}:${it.first}-${it.last}${if (it.removed) "x" else ""}" }
+
+    companion object {
+        /** A new cut: every frame of [source] in one segment. */
+        fun whole(source: Int, frames: Int) = Cut(listOf(Segment(source, 0, frames - 1)))
+    }
+}
+
+/**
+ * The draft text of a cut (todo §13.1): one line per segment,
+ * `source first last removed boundary label`. [decode] returns null for anything it can't read.
+ */
+object CutCodec {
+    fun encode(cut: Cut): String = buildString {
+        append("cut 1\n")
+        for (s in cut.segments) {
+            append(s.source).append(' ').append(s.first).append(' ').append(s.last).append(' ')
+            append(if (s.removed) 1 else 0).append(' ').append(s.boundary.name).append(' ').append(s.label.name).append('\n')
+        }
+    }
+
+    fun decode(text: String): Cut? = try {
+        val lines = text.lines().filter { it.isNotBlank() }
+        if (lines.firstOrNull() != "cut 1") {
+            null
+        } else {
+            val segs = lines.drop(1).map { l ->
+                val p = l.trim().split(' ')
+                Segment(p[0].toInt(), p[1].toInt(), p[2].toInt(), p[3] == "1", BoundaryKind.valueOf(p[4]), GroupLabel.valueOf(p[5]))
+            }
+            if (segs.isEmpty()) null else Cut(segs)
+        }
+    } catch (e: IllegalArgumentException) {
+        null
+    } catch (e: IndexOutOfBoundsException) {
+        null
+    }
+
+    /** Whether [cut] fits sources with [frames] frames each (a draft for another version of the file doesn't). */
+    fun fits(cut: Cut, frames: (Int) -> Int?): Boolean = cut.segments.all { s ->
+        val n = frames(s.source)
+        n != null && s.last < n
+    }
+}
