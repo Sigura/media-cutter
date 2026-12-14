@@ -14,6 +14,8 @@ class GifFrameRef(
     val disposal: Int,
     val transparent: Boolean,
     val delayMs: Int,
+    /** Has its own colour table: it can be copied into a file with another global table. */
+    val localTable: Boolean = false,
 )
 
 class GifIndexInfo(
@@ -80,7 +82,7 @@ object GifIndex {
                         pos += 10
                         if (p and 0x80 != 0) pos += 3L * (1 shl ((p and 7) + 1))
                         pos = r.skipSubBlocks(pos + 1) // after the LZW minimum code size
-                        frames.add(GifFrameRef(start, pos, gce, fx, fy, fw, fh, disposal, transparent, delay))
+                        frames.add(GifFrameRef(start, pos, gce, fx, fy, fw, fh, disposal, transparent, delay, localTable = p and 0x80 != 0))
                         gce = -1
                         disposal = 0
                         transparent = false

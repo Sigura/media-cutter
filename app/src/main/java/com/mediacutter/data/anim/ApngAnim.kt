@@ -19,6 +19,8 @@ class ApngFrame(
     val over: Boolean,
     /** Its image data: `IDAT` chunks for the default image, `fdAT` (with a 4-byte sequence number first) for the others. */
     val data: List<PngChunk>,
+    /** Offset of its `fcTL` data (26 bytes) in the file. */
+    val controlAt: Long = -1,
 ) {
     fun covers(w: Int, h: Int) = x == 0 && y == 0 && width == w && height == h
 }
@@ -31,6 +33,8 @@ class ApngInfo(
     /** Chunks every frame needs (`PLTE`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `iCCP`, `sBIT`), copied as they are. */
     val shared: List<PngChunk>,
     val frames: List<ApngFrame>,
+    /** `acTL` play count; 0 = forever. */
+    val plays: Int = 0,
 ) {
     val durationMs: Long get() = frames.sumOf { it.delayMs.toLong() }
 }
@@ -67,7 +71,7 @@ interface FrameOps {
  */
 object ApngAnim {
     private const val MAX_FRAMES = 100_000
-    private val SIGNATURE = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A)
+    internal val SIGNATURE = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte(), 0x0D, 0x0A, 0x1A, 0x0A)
     private val SHARED = setOf("PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT")
 
     /**
@@ -102,10 +106,12 @@ object ApngAnim {
         val shared = ArrayList<PngChunk>()
         val frames = ArrayList<ApngFrame>()
         var control: ByteArray? = null // the fcTL waiting for its data
+        var controlAt = -1L
+        var plays = 0
         var data = ArrayList<PngChunk>()
         fun close() {
             val c = control ?: return
-            if (data.isNotEmpty()) frame(c, data)?.let { frames.add(it) }
+            if (data.isNotEmpty()) frame(c, data, controlAt)?.let { frames.add(it) }
             control = null
             data = ArrayList()
         }
@@ -118,10 +124,14 @@ object ApngAnim {
             if (len < 0 || dataAt + len + 4 > src.size) break // truncated: keep the complete frames
             when (type) {
                 "IHDR" -> ihdr = read(src, dataAt, 13)
-                "acTL" -> animated = true
+                "acTL" -> {
+                    animated = true
+                    plays = read(src, dataAt + 4, 4)?.let { u32(it, 0).toInt() } ?: 0
+                }
                 "fcTL" -> {
                     close()
                     control = read(src, dataAt, 26)
+                    controlAt = dataAt
                 }
                 "IDAT" -> {
                     // No acTL before the image data: a still PNG; stop reading at once.
@@ -142,10 +152,10 @@ object ApngAnim {
         if (w <= 0 || hgt <= 0) return null
         // A frame outside the canvas is broken; drop it and the ones after it.
         val valid = frames.takeWhile { it.x + it.width <= w && it.y + it.height <= hgt }
-        return if (valid.isEmpty()) null else ApngInfo(w, hgt, head, shared, valid)
+        return if (valid.isEmpty()) null else ApngInfo(w, hgt, head, shared, valid, plays)
     }
 
-    private fun frame(c: ByteArray, data: List<PngChunk>): ApngFrame? {
+    private fun frame(c: ByteArray, data: List<PngChunk>, controlAt: Long): ApngFrame? {
         if (c.size < 26) return null
         val fw = u32(c, 4).toInt()
         val fh = u32(c, 8).toInt()
@@ -158,6 +168,7 @@ object ApngAnim {
             dispose = (c[24].toInt() and 0xFF).coerceAtMost(2),
             over = c[25].toInt() == 1,
             data = data,
+            controlAt = controlAt,
         )
     }
 
@@ -234,7 +245,7 @@ object ApngAnim {
 
     // ------------------------------------------------------------------ bytes
 
-    private fun chunk(out: ByteArrayOutputStream, type: String, data: ByteArray) {
+    internal fun chunk(out: java.io.OutputStream, type: String, data: ByteArray) {
         val head = ByteArray(8)
         putU32(head, 0, data.size.toLong())
         type.toByteArray(Charsets.ISO_8859_1).copyInto(head, 4)
