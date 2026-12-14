@@ -61,6 +61,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
 import com.mediacutter.data.fs.Paths
@@ -290,6 +292,8 @@ class MainActivity : ComponentActivity() {
             Thumbs(app.appScope, heightPx).also { t -> editor.sources.forEachIndexed { i, s -> t.add(s, editor.table(i)) } }
         }
         val preview = remember(editor) { Preview(ctx, editor, scope) }
+        // Playback stops when the app goes to the background.
+        LifecycleEventEffect(Lifecycle.Event.ON_STOP) { preview.stopPlaying() }
         DisposableEffect(editor) {
             editor.onAnimFrame = { src, i, canvas, w, h ->
                 thumbs.putAnimFrame(src, i, canvas, w, h, keepEvery = maxOf(1, editor.table(src).count / 400))
