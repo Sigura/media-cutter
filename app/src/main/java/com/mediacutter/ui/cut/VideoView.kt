@@ -4,14 +4,17 @@ import android.content.Context
 import android.view.Gravity
 import android.view.TextureView
 import android.widget.FrameLayout
+import androidx.annotation.OptIn
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 
 /**
  * The editor's video picture, fitted and centred (from Media Viewer's slideshow): a TextureView,
  * which draws in the Compose layout like any view.
  */
+@OptIn(UnstableApi::class)
 class VideoView(context: Context) : FrameLayout(context), Player.Listener {
     private val texture = TextureView(context)
     private val frame = AspectRatioFrameLayout(context).apply {

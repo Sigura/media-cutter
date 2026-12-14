@@ -3,6 +3,7 @@ package com.mediacutter.data.save
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -10,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -86,6 +88,7 @@ data class SavePart(val index: Int, val digits: Int)
  * when complete. Results and errors are messages, never dialogs.
  * **verify**: a save surviving the app in the background (no foreground service).
  */
+@OptIn(UnstableApi::class)
 class Saves(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -354,7 +357,7 @@ class Saves(
             val item = MediaItem.Builder().setUri(Uri.fromFile(r.sources[c.source])).setClippingConfiguration(clipping).build()
             EditedMediaItem.Builder(item).build()
         }
-        return Composition.Builder(EditedMediaItemSequence(items))
+        return Composition.Builder(EditedMediaItemSequence.Builder(items).build())
             .setTransmuxVideo(r.keyframes)
             .setTransmuxAudio(r.keyframes)
             .build()

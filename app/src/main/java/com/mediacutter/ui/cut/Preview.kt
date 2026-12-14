@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +15,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.mediacutter.data.fs.TAG
@@ -40,6 +42,7 @@ enum class PlayMode { ALL, RESULT, LOOP }
  * *Play result* seeks over removed blocks (Media3 1.6's `CompositionPlayer` is still experimental).
  * While playing, playback moves the editor's playhead; any other move pauses it first.
  */
+@OptIn(UnstableApi::class)
 @Stable
 class Preview(context: Context, private val editor: CutEditor, private val scope: CoroutineScope) {
     var playing by mutableStateOf(false)

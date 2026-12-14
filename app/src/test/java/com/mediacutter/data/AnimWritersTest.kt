@@ -31,11 +31,34 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.util.zip.CRC32
-import javax.imageio.ImageIO
 import kotlin.random.Random
 
 /** Round trips of the animated writers (todo §13.2): every kept frame looks as it did in the source. */
 class AnimWritersTest {
+    /**
+     * The JDK's ImageIO decoders as an independent check of our encoders. Gradle compiles unit tests
+     * against android.jar, which has no javax.imageio, so it is reached by reflection; the tests run
+     * on a desktop JVM, where it exists.
+     */
+    private class JdkImage(bytes: ByteArray) {
+        private val img: Any = Class.forName("javax.imageio.ImageIO")
+            .getMethod("read", java.io.InputStream::class.java)
+            .invoke(null, ByteArrayInputStream(bytes)) ?: error("ImageIO can't read it")
+        private val image = Class.forName("java.awt.image.BufferedImage")
+        private val rasterClass = Class.forName("java.awt.image.Raster")
+        private val raster: Any = image.getMethod("getRaster").invoke(img)
+
+        fun rgb(w: Int, h: Int): IntArray = image
+            .getMethod("getRGB", Int::class.java, Int::class.java, Int::class.java, Int::class.java, IntArray::class.java, Int::class.java, Int::class.java)
+            .invoke(img, 0, 0, w, h, null, 0, w) as IntArray
+
+        val bands: Int get() = rasterClass.getMethod("getNumBands").invoke(raster) as Int
+
+        fun samples(w: Int, h: Int): IntArray = rasterClass
+            .getMethod("getPixels", Int::class.java, Int::class.java, Int::class.java, Int::class.java, IntArray::class.java)
+            .invoke(raster, 0, 0, w, h, null) as IntArray
+    }
+
     private val noProgress = com.mediacutter.data.anim.WriteProgress { _, _ -> false }
 
     private fun tmp(bytes: ByteArray, ext: String): File = File.createTempFile("cut-test", ".$ext").apply {
@@ -167,8 +190,7 @@ class AnimWritersTest {
         val noise = IntArray(w * h) { (0xFF shl 24) or rnd.nextInt(0x1000000) }
         for (canvas in listOf(few, noise)) {
             val bytes = singleFrame(w, h, canvas)
-            val img = ImageIO.read(ByteArrayInputStream(bytes))
-            val jdk = norm(img.getRGB(0, 0, w, h, null, 0, w))
+            val jdk = norm(JdkImage(bytes).rgb(w, h))
             val ours = gifFrames(tmp(bytes, "gif")).first.single()
             assertArrayEquals(jdk, ours)
             if (canvas === few) assertArrayEquals(norm(canvas), ours)
@@ -231,8 +253,7 @@ class AnimWritersTest {
                 saved.copyInto(canvas)
             }
             override fun draw(index: Int, frame: ApngFrame, replace: Boolean) {
-                val img = ImageIO.read(ByteArrayInputStream(ApngAnim.standalone(src, info, frame)))
-                val px = img.getRGB(0, 0, frame.width, frame.height, null, 0, frame.width)
+                val px = JdkImage(ApngAnim.standalone(src, info, frame)).rgb(frame.width, frame.height)
                 for (yy in 0 until frame.height) for (xx in 0 until frame.width) {
                     val p = px[yy * frame.width + xx]
                     val at = (frame.y + yy) * w + frame.x + xx
@@ -293,14 +314,14 @@ class AnimWritersTest {
             }
             chunk(o, "IDAT", PngEncoder(ihdr(w, h, type), if (type == 3) plte else null, if (type == 3) trns else null).encode(canvas, w, h))
             chunk(o, "IEND", ByteArray(0))
-            val img = ImageIO.read(ByteArrayInputStream(o.toByteArray()))
+            val img = JdkImage(o.toByteArray())
             if (type == 0 || type == 4) {
                 // The JDK reads grey PNGs as linear grey and getRGB converts to sRGB: compare the samples.
-                val bands = img.raster.numBands
-                val samples = img.raster.getPixels(0, 0, w, h, null as IntArray?)
+                val bands = img.bands
+                val samples = img.samples(w, h)
                 assertArrayEquals("colour type $type", IntArray(w * h) { canvas[it] and 0xFF }, IntArray(w * h) { samples[it * bands] })
             } else {
-                assertArrayEquals("colour type $type", norm(canvas), norm(img.getRGB(0, 0, w, h, null, 0, w)))
+                assertArrayEquals("colour type $type", norm(canvas), norm(img.rgb(w, h)))
             }
         }
     }
