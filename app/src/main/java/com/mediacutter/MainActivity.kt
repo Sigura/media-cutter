@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.ui.AppState
@@ -250,10 +253,14 @@ class MainActivity : ComponentActivity() {
         BackHandler { app.state.closeEditor() }
         val desktop = remember { Desktop.isDesktop(ctx) }
         val tv = remember { Desktop.isTv(ctx) }
+        val layoutInfo by remember { WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this) }.collectAsState(initial = null)
+        val hinge = layoutInfo?.displayFeatures?.filterIsInstance<FoldingFeature>()
+            ?.firstOrNull { it.state == FoldingFeature.State.HALF_OPENED && it.orientation == FoldingFeature.Orientation.HORIZONTAL }
         CompositionLocalProvider(LocalThumbs provides thumbs) {
             CutScreen(
                 editor, thumbs, preview,
                 CutActions(back = app.state::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop, tv = tv),
+                tabletopHinge = hinge?.bounds,
             )
         }
     }

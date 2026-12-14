@@ -68,6 +68,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -78,6 +79,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,15 +117,18 @@ private class KeyHold {
  * The cut editor (todo §13.1): preview on top, transport row, timeline, and the action bar at the
  * bottom within thumb reach. In landscape and desktop windows the preview takes the left side and
  * the scenes panel the right; on a tall tablet screen the scenes panel sits under the preview.
+ * A foldable half open with a horizontal hinge ([tabletopHinge], window pixels) shows the preview
+ * above the hinge and the controls below it.
  * The keys act while the screen itself has focus; `Tab` moves into the buttons, `Esc` comes back.
  */
 @Composable
-fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions) {
+fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: android.graphics.Rect? = null) {
     val zoom = remember { TimelineZoom() }
     val focus = remember { FocusRequester() }
     var scenesOpen by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var rootFocused by remember { mutableStateOf(false) }
+    var topInWindow by remember { mutableStateOf(0f) }
     val hold = remember { KeyHold() }
     // Also when ⋮ closes, so the remote's keys work on the screen again (**verify** on TV).
     LaunchedEffect(menu) { if (!menu) focus.requestFocus() }
@@ -146,11 +152,28 @@ fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutA
             .focusRequester(focus)
             .focusable(),
     ) {
-        val wide = maxWidth > maxHeight && maxWidth >= 600.dp || actions.desktop && maxWidth >= 720.dp
-        val tall = !wide && maxWidth >= 600.dp && maxHeight >= 900.dp
+        val density = LocalDensity.current
+        // Above the hinge: everything from this screen's top to the fold; null when the fold isn't on screen.
+        val aboveHinge = tabletopHinge?.let { with(density) { (it.top - topInWindow).toDp() } }
+            ?.takeIf { it > 0.dp && it < maxHeight }
+        val tabletop = aboveHinge != null
+        val wide = !tabletop && (maxWidth > maxHeight && maxWidth >= 600.dp || actions.desktop && maxWidth >= 720.dp)
+        val tall = !tabletop && !wide && maxWidth >= 600.dp && maxHeight >= 900.dp
         val panelWidth = maxWidth * 0.36f
         val onScenes = { scenesOpen = !scenesOpen }
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().onGloballyPositioned { topInWindow = it.positionInWindow().y }) {
+            if (aboveHinge != null) {
+                Column(Modifier.height(aboveHinge).fillMaxWidth()) {
+                    TopBar(editor, actions, onScenes = onScenes, showScenesButton = true)
+                    PreviewArea(editor, preview, Modifier.weight(1f).fillMaxWidth())
+                }
+                Spacer(Modifier.height(with(density) { tabletopHinge.height().toDp() }))
+                Spacer(Modifier.weight(1f))
+                Transport(editor, preview)
+                Timeline(editor, thumbs, preview, zoom, Modifier.padding(vertical = 4.dp))
+                ActionBar(editor, preview, actions, menu, onMenu = { menu = it }, onScenes = onScenes)
+                return@Column
+            }
             TopBar(editor, actions, onScenes = onScenes, showScenesButton = !wide && !tall)
             if (wide) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
