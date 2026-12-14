@@ -15,6 +15,7 @@ import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
 import com.mediacutter.data.meta.MetaStore
+import com.mediacutter.data.save.SaveRequest
 import com.mediacutter.domain.BoundaryKind
 import com.mediacutter.domain.Cut
 import com.mediacutter.domain.CutCodec
@@ -244,6 +245,10 @@ class CutEditor(
     fun timeUs(p: FramePos): Long = table(p.source).timeUs(p.frame)
 
     fun segmentDurationUs(s: Segment): Long = table(s.source).spanUs(s.first, s.last)
+
+    /** The cut as it is now, for a save that runs on after further edits. */
+    fun saveRequest(replaceOriginal: Boolean) =
+        SaveRequest(sources.map { it.file }, tables.toList(), cut, keyframeMode, replaceOriginal)
 
     // ------------------------------------------------------------------ scenes
 

@@ -7,6 +7,7 @@ import com.mediacutter.data.Settings
 import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.meta.MetaStore
+import com.mediacutter.data.save.Saves
 import com.mediacutter.ui.AppState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ class MediaCutterApp : Application() {
 
     /** Purges leftovers from disk on creation: first touch it off the main thread. */
     val trash by lazy { Trash(this) }
+    val saves by lazy { Saves(this, appScope, messages, trash) }
 
     override fun onCreate() {
         super.onCreate()

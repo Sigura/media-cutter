@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.mediacutter.data.SaveMode
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.domain.GroupLabel
 import com.mediacutter.domain.Ruler
@@ -312,6 +313,17 @@ private fun ActionBar(editor: CutEditor, preview: Preview) {
                     )
                 }
                 HorizontalDivider()
+                if (editor.isVideo) {
+                    DropdownMenuItem(
+                        text = { Text("No quality loss") },
+                        trailingIcon = { Switch(checked = editor.settings.saveMode == SaveMode.KEYFRAMES, onCheckedChange = null) },
+                        onClick = {
+                            editor.updateSettings {
+                                it.copy(saveMode = if (it.saveMode == SaveMode.KEYFRAMES) SaveMode.EXACT else SaveMode.KEYFRAMES)
+                            }
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Hide removed") },
                     trailingIcon = { Switch(checked = editor.settings.hideRemoved, onCheckedChange = null) },

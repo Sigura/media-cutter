@@ -67,6 +67,8 @@ import com.mediacutter.ui.cut.CutEditor
 import com.mediacutter.ui.cut.CutScreen
 import com.mediacutter.ui.cut.LocalThumbs
 import com.mediacutter.ui.cut.Preview
+import com.mediacutter.ui.cut.SaveDialog
+import com.mediacutter.ui.cut.SaveProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -156,7 +158,10 @@ class MainActivity : ComponentActivity() {
                 is Screen.Opening -> Opening(s)
                 is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
             }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 72.dp))
+            Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 72.dp)) {
+                SnackbarHost(snackbar)
+                SaveProgress(app.saves.running)
+            }
         }
     }
 
@@ -235,13 +240,35 @@ class MainActivity : ComponentActivity() {
                 thumbs.close()
             }
         }
+        var saving by remember(editor) { mutableStateOf(false) }
+        if (saving) {
+            SaveDialog(editor, onSave = { replace ->
+                saving = false
+                save(editor, replace)
+            }, onDismiss = { saving = false })
+        }
         BackHandler { app.state.closeEditor() }
         val desktop = remember { Desktop.isDesktop(ctx) }
         CompositionLocalProvider(LocalThumbs provides thumbs) {
             CutScreen(
                 editor, thumbs, preview,
-                CutActions(back = app.state::closeEditor, save = { app.messages.show("Saving comes in the next step") }, append = onAppend, desktop = desktop),
+                CutActions(back = app.state::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop),
             )
+        }
+    }
+
+    private fun save(editor: CutEditor, replaceOriginal: Boolean) {
+        val r = editor.saveRequest(replaceOriginal)
+        val onSaved = { _: File, replaced: Boolean ->
+            val open = (app.state.screen as? Screen.Editing)?.editor === editor
+            // The original is in the trash: the editor on it closes.
+            if (replaced && open) app.state.closeEditor(keepDraft = false)
+            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) editor.dropDraft()
+        }
+        if (editor.isVideo) {
+            app.saves.saveVideo(r, onSaved)
+        } else {
+            app.messages.show("Saving animations comes in the next step")
         }
     }
 }

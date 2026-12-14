@@ -117,9 +117,9 @@ class AppState(private val app: MediaCutterApp) {
     /** Set by the editor screen: the preview adds the new file. */
     var appended: (() -> Unit)? = null
 
-    fun closeEditor() {
+    fun closeEditor(keepDraft: Boolean = true) {
         val e = (screen as? Screen.Editing)?.editor ?: return
-        e.saveDraftNow()
+        if (keepDraft) e.saveDraftNow()
         e.close()
         screen = Screen.Home
         refreshDrafts()

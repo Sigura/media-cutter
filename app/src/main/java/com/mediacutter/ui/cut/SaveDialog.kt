@@ -1,0 +1,113 @@
+package com.mediacutter.ui.cut
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mediacutter.data.SaveMode
+import com.mediacutter.data.save.SaveTask
+import com.mediacutter.domain.Ruler
+import com.mediacutter.domain.SaveNames
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** The extension a cut of [editor] is saved with: videos become MP4, animations keep their format. */
+fun saveExtension(editor: CutEditor): String = if (editor.isVideo) "mp4" else editor.sources[0].file.extension.lowercase()
+
+/**
+ * Save (todo §13.1, step 4): the new file's name and length, *Exact* or *No quality loss* for a
+ * video, and *Replace original*. [onSave] gets the *Replace original* choice.
+ */
+@Composable
+fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean) -> Unit, onDismiss: () -> Unit) {
+    @Suppress("UNUSED_VARIABLE") val v = editor.version
+    var replace by remember { mutableStateOf(false) }
+    val src = editor.sources[0].file
+    val ext = saveExtension(editor)
+    var name by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(src, ext) {
+        name = withContext(Dispatchers.IO) { SaveNames.cutName(src.name, ext) { File(src.parentFile, it).exists() } }
+    }
+    val result = editor.resultDurationUs()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { onSave(replace) }, enabled = result > 0) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = { Text("Save cut") },
+        text = {
+            Column {
+                Text(name ?: "…", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (result > 0) "${Ruler.format(result)} of ${Ruler.format(editor.sourceDurationUs)}" else "Everything is removed",
+                    fontSize = 13.sp, color = Color(0xFFB0BAC5), modifier = Modifier.padding(bottom = 8.dp),
+                )
+                if (editor.isVideo) {
+                    Choice("Exact", "Cuts at the chosen frames; the video is re-encoded", editor.settings.saveMode == SaveMode.EXACT) {
+                        editor.updateSettings { it.copy(saveMode = SaveMode.EXACT) }
+                    }
+                    Choice("No quality loss", "Cuts move to keyframes; the streams are copied", editor.settings.saveMode == SaveMode.KEYFRAMES) {
+                        editor.updateSettings { it.copy(saveMode = SaveMode.KEYFRAMES) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { replace = !replace }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = replace, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                    Text("Replace original (it goes to the trash, with Undo)")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Choice(title: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+        RadioButton(selected = selected, onClick = null, modifier = Modifier.padding(12.dp))
+        Column {
+            Text(title)
+            Text(detail, fontSize = 12.sp, color = Color(0xFFB0BAC5))
+        }
+    }
+}
+
+/** Saves in progress, one line each with Cancel; they go on after the editor closes. */
+@Composable
+fun SaveProgress(tasks: List<SaveTask>, modifier: Modifier = Modifier) {
+    if (tasks.isEmpty()) return
+    Column(modifier.fillMaxWidth().background(Color(0xE014181D)).padding(horizontal = 12.dp, vertical = 4.dp)) {
+        for (t in tasks) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Saving ${t.name}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val p = t.progress
+                    if (p == null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                TextButton(onClick = t::cancel) { Text("Cancel") }
+            }
+        }
+    }
+}
