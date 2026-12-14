@@ -39,7 +39,7 @@ enum class PlayMode { ALL, RESULT, LOOP }
 /**
  * The preview (todo §13.1): one ExoPlayer over the source files for video, seeking exactly to the
  * frame under the playhead or a dragged edge; the editor's own frame decoders for animations.
- * *Play result* seeks over removed blocks (Media3 1.6's `CompositionPlayer` is still experimental).
+ * *Play result* seeks over removed blocks (Media3 1.7's `CompositionPlayer` is still experimental).
  * While playing, playback moves the editor's playhead; any other move pauses it first.
  */
 @OptIn(UnstableApi::class)

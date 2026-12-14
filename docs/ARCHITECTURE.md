@@ -2,7 +2,7 @@
 
 # 3. How it works
 
-Package `com.mediacutter`, one activity, Jetpack Compose, Media3 1.6.1. No DI framework: `MediaCutterApp` builds the few long-lived objects by hand, as in Media Viewer.
+Package `com.mediacutter`, one activity, Jetpack Compose, Media3 1.7.1. No DI framework: `MediaCutterApp` builds the few long-lived objects by hand, as in Media Viewer.
 
 ## Layers
 
@@ -31,7 +31,7 @@ On opening, `Sources` builds the frame table without decoding: `MediaExtractor` 
 
 `CutEditor` owns the cut, history, current frame, selection, marks and analysis state; its operations are cheap and run on the main thread, while decoding runs in its coroutine scope off it. `CutScreen` picks a layout from the window size and the fold state (`androidx.window` `FoldingFeature`, collected in `MainActivity`), and routes keys while its root has focus.
 
-`Timeline` draws the filmstrip from `TimelineLayout` (frame index to x, removed blocks as stubs when hidden) under a fixed playhead. `Thumbs` decodes only the thumbnails on screen, newest request first, with the nearest decoded frame standing in meanwhile. `Preview` uses one ExoPlayer with exact seeks for video and the app's own decoders for animations. *Play result* seeks the same player over removed blocks, because `CompositionPlayer` is still experimental in Media3 1.6.
+`Timeline` draws the filmstrip from `TimelineLayout` (frame index to x, removed blocks as stubs when hidden) under a fixed playhead. `Thumbs` decodes only the thumbnails on screen, newest request first, with the nearest decoded frame standing in meanwhile. `Preview` uses one ExoPlayer with exact seeks for video and the app's own decoders for animations. *Play result* seeks the same player over removed blocks, because `CompositionPlayer` is still experimental in Media3 1.7.
 
 ## Saving
 
