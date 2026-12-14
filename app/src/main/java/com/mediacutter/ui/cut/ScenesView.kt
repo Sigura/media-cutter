@@ -111,6 +111,9 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
             Spacer(Modifier.weight(1f))
             if (selecting) {
                 TextButton(onClick = {
+                    picked = if (picked.size == cut.size) emptySet() else cut.segments.indices.toSet()
+                }) { Text(if (picked.size == cut.size) "None" else "All") }
+                TextButton(onClick = {
                     editor.setRemoved(picked, true)
                     picked = emptySet()
                 }, enabled = picked.isNotEmpty()) { Text("Remove") }
