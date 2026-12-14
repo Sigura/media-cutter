@@ -88,6 +88,10 @@ data class SaveRequest(
     val dir: File,
     /** The bitrate a re-encoded video asks for; null leaves it to the encoder. */
     val videoBitrate: Int? = null,
+    /** A source has a sound track. */
+    val hasSound: Boolean = false,
+    /** The result has no sound track. */
+    val withoutSound: Boolean = false,
     /** Set for one file of *Each kept block as its own file*: named `name.cut-NN.ext`. */
     val part: SavePart? = null,
 )
@@ -303,6 +307,13 @@ class Saves(
                     val why = ExportException.getErrorCodeName(result.e.errorCode)
                     if (r.keyframes) {
                         offerExact(r, "Couldn't save without quality loss ($why)", onSaved)
+                    } else if (r.hasSound && !r.withoutSound && result.e.errorCode in SOUND_SUSPECTS) {
+                        // The preview plays AC-3, DTS and the like through the FFmpeg extension; Transformer can't decode them.
+                        messages.show(
+                            UiMessage(failText(target, why), actionLabel = "Save without sound", long = true, onAction = {
+                                saveVideo(r.copy(withoutSound = true), onSaved)
+                            }),
+                        )
                     } else {
                         messages.show(UiMessage(failText(target, why), long = true))
                     }
@@ -454,6 +465,16 @@ class Saves(
         )
     }
 
+    private companion object {
+        /** Failures a sound track the device can't decode may cause. */
+        val SOUND_SUSPECTS = setOf(
+            ExportException.ERROR_CODE_DECODER_INIT_FAILED,
+            ExportException.ERROR_CODE_DECODING_FAILED,
+            ExportException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            ExportException.ERROR_CODE_AUDIO_PROCESSING_FAILED,
+        )
+    }
+
     /**
      * One clipped item per kept block, in one sequence. Clip times are the table's (container time
      * minus the first sample's), assumed equal to Transformer's positions (**verify**, as for seeks).
@@ -467,7 +488,7 @@ class Saves(
                 .setStartsAtKeyFrame(r.keyframes)
                 .build()
             val item = MediaItem.Builder().setUri(Uri.fromFile(r.sources[c.source])).setClippingConfiguration(clipping).build()
-            EditedMediaItem.Builder(item).build()
+            EditedMediaItem.Builder(item).setRemoveAudio(r.withoutSound).build()
         }
         return Composition.Builder(EditedMediaItemSequence.Builder(items).build())
             .setTransmuxVideo(r.keyframes)

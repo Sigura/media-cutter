@@ -300,9 +300,9 @@ class MainActivity : ComponentActivity() {
         }
         var saving by remember(editor) { mutableStateOf(false) }
         if (saving) {
-            SaveDialog(editor, onSave = { replace, eachBlock ->
+            SaveDialog(editor, onSave = { replace, eachBlock, withoutSound ->
                 saving = false
-                save(editor, replace, eachBlock)
+                save(editor, replace, eachBlock, withoutSound)
             }, onDismiss = { saving = false })
         }
         BackHandler { app.state.closeEditor() }
@@ -320,8 +320,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean) {
-        val r = editor.saveRequest(replaceOriginal)
+    private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) {
+        val r = editor.saveRequest(replaceOriginal, withoutSound)
         val onSaved = { _: File, replaced: Boolean ->
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.

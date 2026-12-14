@@ -44,9 +44,10 @@ fun saveExtension(editor: CutEditor): String = if (editor.isVideo) "mp4" else ed
  * video, *Replace original*, and *Each kept block as its own file* (step 6).
  */
 @Composable
-fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean) -> Unit, onDismiss: () -> Unit) {
+fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) -> Unit, onDismiss: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
     var replace by remember { mutableStateOf(false) }
+    var withoutSound by remember { mutableStateOf(false) }
     var eachBlock by remember { mutableStateOf(false) }
     val kept = editor.cut.segments.count { !it.removed }
     val src = editor.sources[0].file
@@ -58,7 +59,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
     val result = editor.resultDurationUs()
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock) }, enabled = result > 0) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock, withoutSound && editor.hasSound) }, enabled = result > 0) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         title = { Text("Save cut") },
         text = {
@@ -79,6 +80,12 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                         editor.updateSettings { it.copy(saveMode = SaveMode.KEYFRAMES) }
                     }
                     if (editor.settings.saveMode == SaveMode.EXACT) QualityRow(editor)
+                }
+                if (editor.hasSound) {
+                    Row(Modifier.fillMaxWidth().clickable { withoutSound = !withoutSound }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = withoutSound, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                        Text("Without sound")
+                    }
                 }
                 if (kept > 1) {
                     Row(Modifier.fillMaxWidth().clickable { eachBlock = !eachBlock }, verticalAlignment = Alignment.CenterVertically) {

@@ -263,10 +263,13 @@ class CutEditor(
     fun segmentDurationUs(s: Segment): Long = table(s.source).spanUs(s.first, s.last)
 
     /** The cut as it is now, for a save that runs on after further edits. */
-    fun saveRequest(replaceOriginal: Boolean) = SaveRequest(
+    fun saveRequest(replaceOriginal: Boolean, withoutSound: Boolean = false) = SaveRequest(
         sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode,
-        replaceOriginal && !isCopy, saveDir, videoBitrate = videoBitrate(),
+        replaceOriginal && !isCopy, saveDir, videoBitrate = videoBitrate(), hasSound = hasSound, withoutSound = withoutSound,
     )
+
+    /** A video source with a sound track. */
+    val hasSound: Boolean get() = sources.any { (it as? Source.Video)?.info?.hasAudio == true }
 
     /** The bitrate an *Exact* save asks the encoder for: from the first source and the *Quality* setting. */
     fun videoBitrate(): Int? {
