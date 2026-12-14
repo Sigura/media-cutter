@@ -32,6 +32,7 @@ import com.mediacutter.data.anim.GifWriter
 import com.mediacutter.data.anim.WebpInput
 import com.mediacutter.data.anim.WebpWriter
 import com.mediacutter.data.anim.WriteProgress
+import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.media.AnimCanvases
@@ -344,6 +345,7 @@ class Saves(
             return
         }
         if (!r.replaceOriginal) {
+            Paths.scan(context, target.path)
             onSaved(target, false)
             messages.show(UiMessage("Saved ${target.name}", long = true))
             return
@@ -355,11 +357,14 @@ class Saves(
             ticket to final
         }
         if (replaced == null) {
+            Paths.scan(context, target.path)
             onSaved(target, false)
             messages.show(UiMessage("Saved ${target.name}; the original couldn't be moved to the trash", long = true))
             return
         }
         val (ticket, final) = replaced
+        // The original's path is gone (or is now the result's): MediaStore drops or updates it.
+        Paths.scan(context, final.path, src.path)
         onSaved(final, true)
         messages.show(
             UiMessage(
@@ -369,7 +374,9 @@ class Saves(
                     scope.launch(Dispatchers.IO) {
                         // The result keeps its cut name, the original gets its own back.
                         if (final != target) final.renameTo(target)
-                        if (trash.restore(ticket) == null) messages.show("Couldn't restore ${src.name}")
+                        val back = trash.restore(ticket)
+                        if (back == null) messages.show("Couldn't restore ${src.name}")
+                        Paths.scan(context, *listOfNotNull(target.path, final.path, back?.path).toTypedArray())
                     }
                 },
             ),

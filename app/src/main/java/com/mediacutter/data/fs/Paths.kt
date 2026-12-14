@@ -2,6 +2,7 @@ package com.mediacutter.data.fs
 
 import android.content.ContentUris
 import android.content.Context
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -10,6 +11,8 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import android.webkit.MimeTypeMap
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 
@@ -139,6 +142,26 @@ object Paths {
             Log.w(TAG, "No name for $uri", e)
         }
         return null to -1L
+    }
+
+    /**
+     * Tells MediaStore about new, moved or deleted files, so galleries see the change. Returns each
+     * path's content URI (null for a path that no longer exists or wasn't indexed).
+     */
+    suspend fun scan(context: Context, vararg paths: String): List<Uri?> {
+        val distinct = paths.distinct()
+        if (distinct.isEmpty()) return emptyList()
+        val uris = HashMap<String, Uri?>()
+        val all = CompletableDeferred<Unit>()
+        MediaScannerConnection.scanFile(context.applicationContext, distinct.toTypedArray(), null) { path, uri ->
+            synchronized(uris) {
+                uris[path] = uri
+                if (uris.size == distinct.size) all.complete(Unit)
+            }
+        }
+        // A scan normally takes well under a second; don't hold a save's result on a stuck one.
+        withTimeoutOrNull(10_000) { all.await() } ?: Log.w(TAG, "Media scan of ${paths.joinToString()} didn't finish")
+        return synchronized(uris) { paths.map { uris[it] } }
     }
 
     /** Deletes a copy made by [copyToCache] (its folder too). Blocking. */

@@ -238,6 +238,7 @@ class MainActivity : ComponentActivity() {
     private fun restore(t: Trash.Ticket) {
         app.appScope.launch {
             val back = withContext(Dispatchers.IO) { app.trash.restore(t) }
+            if (back != null) Paths.scan(app, back.path)
             app.messages.show(if (back != null) "Restored ${back.name}" else "Couldn't restore ${File(t.original).name}")
         }
     }
