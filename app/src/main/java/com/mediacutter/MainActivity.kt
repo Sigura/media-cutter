@@ -242,9 +242,9 @@ class MainActivity : ComponentActivity() {
         }
         var saving by remember(editor) { mutableStateOf(false) }
         if (saving) {
-            SaveDialog(editor, onSave = { replace ->
+            SaveDialog(editor, onSave = { replace, eachBlock ->
                 saving = false
-                save(editor, replace)
+                save(editor, replace, eachBlock)
             }, onDismiss = { saving = false })
         }
         BackHandler { app.state.closeEditor() }
@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun save(editor: CutEditor, replaceOriginal: Boolean) {
+    private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean) {
         val r = editor.saveRequest(replaceOriginal)
         val onSaved = { _: File, replaced: Boolean ->
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
@@ -265,10 +265,6 @@ class MainActivity : ComponentActivity() {
             if (replaced && open) app.state.closeEditor(keepDraft = false)
             if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) editor.dropDraft()
         }
-        if (editor.isVideo) {
-            app.saves.saveVideo(r, onSaved)
-        } else {
-            app.saves.saveAnimated(r, onSaved)
-        }
+        app.saves.save(r, editor.isVideo, eachBlock, onSaved)
     }
 }

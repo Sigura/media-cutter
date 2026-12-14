@@ -5,6 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,7 +70,8 @@ fun ScenesSheet(editor: CutEditor, preview: Preview, onClose: () -> Unit) {
 /**
  * Tiles of the cut's blocks: first, middle and last frame, length, badge. Tap toggles removed,
  * long press plays the block in a loop, *Select* removes or restores several; the time jumps the
- * timeline there. The same cut as the timeline, only another view.
+ * timeline there; the handle drags a block to another place. The same cut as the timeline, only
+ * another view.
  */
 @Composable
 private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) {
@@ -70,6 +79,18 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
     val grid = rememberLazyGridState()
     var selecting by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf(setOf<Int>()) }
+    var dragFrom by remember { mutableStateOf(-1) }
+    var dragBy by remember { mutableStateOf(Offset.Zero) }
+    var dropAt by remember { mutableStateOf(-1) }
+
+    // The tile whose rectangle holds the dragged tile's centre; the last one while over a gap.
+    fun dropTarget(): Int {
+        val items = grid.layoutInfo.visibleItemsInfo
+        val from = items.firstOrNull { it.index == dragFrom } ?: return dropAt
+        val x = from.offset.x + from.size.width / 2f + dragBy.x
+        val y = from.offset.y + from.size.height / 2f + dragBy.y
+        return items.firstOrNull { x >= it.offset.x && x < it.offset.x + it.size.width && y >= it.offset.y && y < it.offset.y + it.size.height }?.index ?: dropAt
+    }
     @Suppress("UNUSED_VARIABLE") val v = editor.version + thumbs.version
     val cut = editor.cut
     LaunchedEffect(grid, editor.version) {
@@ -111,9 +132,18 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
         ) {
             itemsIndexed(cut.segments, key = { _, s -> "${s.source}:${s.first}" }) { i, s ->
                 val on = if (selecting) i in picked else i == editor.selected
+                val dragged = i == dragFrom
                 Column(
                     Modifier
-                        .border(2.dp, if (on) Color(0xFF4FC3F7) else Color.Transparent)
+                        .zIndex(if (dragged) 1f else 0f)
+                        .graphicsLayer {
+                            if (dragged) {
+                                translationX = dragBy.x
+                                translationY = dragBy.y
+                                alpha = 0.85f
+                            }
+                        }
+                        .border(2.dp, if (i == dropAt && !dragged) Color(0xFFFFCC80) else if (on) Color(0xFF4FC3F7) else Color.Transparent)
                         .background(Color(0xFF1B2128))
                         .combinedClickable(
                             onClick = {
@@ -147,6 +177,38 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                             },
                         )
                         Spacer(Modifier.weight(1f))
+                        if (cut.size > 1 && !selecting) {
+                            Icon(
+                                Icons.Rounded.DragIndicator, "Drag to move", tint = Color(0xFFB0BAC5),
+                                modifier = Modifier.pointerInput(s.source, s.first) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            dragFrom = editor.cut.indexOf(FramePos(s.source, s.first))
+                                            dropAt = dragFrom
+                                            dragBy = Offset.Zero
+                                        },
+                                        onDrag = { change, d ->
+                                            change.consume()
+                                            dragBy += d
+                                            dropAt = dropTarget()
+                                        },
+                                        onDragEnd = {
+                                            if (dragFrom >= 0 && dropAt >= 0 && dropAt != dragFrom) {
+                                                editor.select(dragFrom)
+                                                editor.moveSelected(dropAt - dragFrom)
+                                            }
+                                            dragFrom = -1
+                                            dropAt = -1
+                                        },
+                                        onDragCancel = {
+                                            dragFrom = -1
+                                            dropAt = -1
+                                        },
+                                    )
+                                },
+                            )
+                            Spacer(Modifier.padding(2.dp))
+                        }
                         if (s.label != GroupLabel.NONE) {
                             Text(if (s.label == GroupLabel.STATIC) "static" else "blank", color = Color.White, fontSize = 10.sp, modifier = Modifier.background(Color(0xFF3A4450)).padding(horizontal = 4.dp))
                             Spacer(Modifier.padding(2.dp))

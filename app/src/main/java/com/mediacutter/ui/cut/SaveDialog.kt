@@ -37,12 +37,14 @@ fun saveExtension(editor: CutEditor): String = if (editor.isVideo) "mp4" else ed
 
 /**
  * Save (todo §13.1, step 4): the new file's name and length, *Exact* or *No quality loss* for a
- * video, and *Replace original*. [onSave] gets the *Replace original* choice.
+ * video, *Replace original*, and *Each kept block as its own file* (step 6).
  */
 @Composable
-fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean) -> Unit, onDismiss: () -> Unit) {
+fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean) -> Unit, onDismiss: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
     var replace by remember { mutableStateOf(false) }
+    var eachBlock by remember { mutableStateOf(false) }
+    val kept = editor.cut.segments.count { !it.removed }
     val src = editor.sources[0].file
     val ext = saveExtension(editor)
     var name by remember { mutableStateOf<String?>(null) }
@@ -52,12 +54,15 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean) -> Unit, on
     val result = editor.resultDurationUs()
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onSave(replace) }, enabled = result > 0) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock) }, enabled = result > 0) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         title = { Text("Save cut") },
         text = {
             Column {
-                Text(name ?: "…", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (eachBlock) "$kept files: ${SaveNames.baseOf(src.name)}.part-${"1".padStart(maxOf(2, kept.toString().length), '0')}.$ext, …" else name ?: "…",
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     if (result > 0) "${Ruler.format(result)} of ${Ruler.format(editor.sourceDurationUs)}" else "Everything is removed",
                     fontSize = 13.sp, color = Color(0xFFB0BAC5), modifier = Modifier.padding(bottom = 8.dp),
@@ -70,9 +75,15 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean) -> Unit, on
                         editor.updateSettings { it.copy(saveMode = SaveMode.KEYFRAMES) }
                     }
                 }
-                Row(Modifier.fillMaxWidth().clickable { replace = !replace }, verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = replace, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-                    Text("Replace original (it goes to the trash, with Undo)")
+                if (kept > 1) {
+                    Row(Modifier.fillMaxWidth().clickable { eachBlock = !eachBlock }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = eachBlock, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                        Text("Each kept block as its own file")
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable(enabled = !eachBlock) { replace = !replace }, verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = replace && !eachBlock, onCheckedChange = null, enabled = !eachBlock, modifier = Modifier.padding(12.dp))
+                    Text("Replace original (it goes to the trash, with Undo)", color = if (eachBlock) Color.Gray else Color.Unspecified)
                 }
             }
         },

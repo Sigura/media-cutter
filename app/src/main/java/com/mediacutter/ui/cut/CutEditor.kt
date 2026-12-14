@@ -168,6 +168,14 @@ class CutEditor(
 
     fun move(from: Int, to: Int) = apply(cut.move(from, to))
 
+    /** Moves the selected block (or the one under the playhead) [by] places; the selection follows it. */
+    fun moveSelected(by: Int) {
+        val i = selected.takeIf { it >= 0 } ?: currentIndex
+        val s = cut[i]
+        move(i, i + by)
+        selectedAt = FramePos(s.source, s.first)
+    }
+
     fun undo() {
         val v = history.undo(cut) ?: return
         replaceCut(v)

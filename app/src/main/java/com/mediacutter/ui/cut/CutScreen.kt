@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
@@ -136,7 +137,7 @@ fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutA
             }
             Transport(editor, preview)
             Timeline(editor, thumbs, preview, zoom, Modifier.padding(vertical = 4.dp))
-            ActionBar(editor, preview)
+            ActionBar(editor, preview, actions)
         }
         if (scenesOpen && !wide) ScenesSheet(editor, preview, onClose = { scenesOpen = false })
     }
@@ -146,6 +147,7 @@ private fun onKey(e: KeyEvent, editor: CutEditor, preview: Preview, zoom: Timeli
     if (e.type != KeyEventType.KeyDown) return false
     val ctrl = e.isCtrlPressed
     val shift = e.isShiftPressed
+    val alt = e.isAltPressed
     fun nav(f: () -> Unit): Boolean {
         preview.stopPlaying()
         f()
@@ -153,8 +155,8 @@ private fun onKey(e: KeyEvent, editor: CutEditor, preview: Preview, zoom: Timeli
     }
     return when (e.key) {
         Key.Spacebar -> true.also { preview.toggle(preview.mode.takeIf { preview.playing } ?: PlayMode.ALL) }
-        Key.DirectionLeft -> nav { if (shift) editor.stepTime(-1.0) else editor.step(-1) }
-        Key.DirectionRight -> nav { if (shift) editor.stepTime(1.0) else editor.step(1) }
+        Key.DirectionLeft -> nav { if (alt) editor.moveSelected(-1) else if (shift) editor.stepTime(-1.0) else editor.step(-1) }
+        Key.DirectionRight -> nav { if (alt) editor.moveSelected(1) else if (shift) editor.stepTime(1.0) else editor.step(1) }
         Key.DirectionUp -> nav { editor.jumpBoundary(forward = false) }
         Key.DirectionDown -> nav { editor.jumpBoundary(forward = true) }
         Key.J -> nav { editor.stepTime(-1.0) }
@@ -273,7 +275,7 @@ private fun RepeatButton(icon: ImageVector, label: String, onStep: () -> Unit) {
 }
 
 @Composable
-private fun ActionBar(editor: CutEditor, preview: Preview) {
+private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
     var menu by remember { mutableStateOf(false) }
     var sensitivity by remember { mutableStateOf(false) }
@@ -299,6 +301,9 @@ private fun ActionBar(editor: CutEditor, preview: Preview) {
                 item("Mark out") { editor.mark(isIn = false) }()
                 item("Remove range", editor.markIn != null && editor.markOut != null) { editor.removeRange() }()
                 item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }()
+                item("Move block earlier", i > 0) { editor.moveSelected(-1) }()
+                item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }()
+                item("Append file…") { actions.append() }()
                 HorizontalDivider()
                 item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
                 item("Remove all blank", editor.cut.segments.any { it.label == GroupLabel.BLANK && !it.removed }) { editor.removeAll(GroupLabel.BLANK) }()

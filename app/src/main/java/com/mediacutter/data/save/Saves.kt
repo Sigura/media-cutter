@@ -73,7 +73,12 @@ data class SaveRequest(
     /** *No quality loss* (videos only). */
     val keyframes: Boolean,
     val replaceOriginal: Boolean,
+    /** Set for one file of *Each kept block as its own file*: named `name.part-NN.ext`. */
+    val part: SavePart? = null,
 )
+
+/** File [index] (from 1) of a save split by kept blocks; the number is padded to [digits]. */
+data class SavePart(val index: Int, val digits: Int)
 
 /**
  * Saves cuts as new files next to the first source (todo §13.1, step 4). Every save runs in the
@@ -89,8 +94,38 @@ class Saves(
 ) {
     val running = mutableStateListOf<SaveTask>()
 
-    /** [onSaved] gets the final file and whether the original was replaced. */
-    fun saveVideo(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
+    /**
+     * Saves [r] as one file, or with [eachBlock] every kept block as its own file, one after the
+     * other; cancelling one of them stops the rest. [onSaved] gets each final file and whether the
+     * original was replaced.
+     */
+    fun save(r: SaveRequest, video: Boolean, eachBlock: Boolean, onSaved: (File, Boolean) -> Unit) {
+        if (!eachBlock) return if (video) saveVideo(r, onSaved) else saveAnimated(r, onSaved)
+        val kept = r.cut.segments.filter { !it.removed }
+        if (kept.isEmpty()) return messages.show("Everything is removed: there is nothing to save")
+        val digits = maxOf(2, kept.size.toString().length)
+        scope.launch {
+            for ((k, s) in kept.withIndex()) {
+                val one = r.copy(cut = Cut(listOf(s)), replaceOriginal = false, part = SavePart(k + 1, digits))
+                val cancelled = if (video) {
+                    val clips = ExportPlan.clips(one.cut, one.tables::get, one.keyframes)
+                    clips.isNotEmpty() && runVideo(one, clips, onSaved)
+                } else {
+                    val infos = animInfos(one) ?: return@launch
+                    runAnimated(one, infos, AnimPlan.keptFrames(one.cut), onSaved)
+                }
+                if (cancelled) break
+            }
+        }
+    }
+
+    private fun targetName(r: SaveRequest, ext: String, dir: File): String {
+        val src = r.sources[0]
+        val p = r.part ?: return SaveNames.cutName(src.name, ext) { File(dir, it).exists() }
+        return SaveNames.partName(src.name, ext, p.index, p.digits) { File(dir, it).exists() }
+    }
+
+    private fun saveVideo(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
         val clips = ExportPlan.clips(r.cut, r.tables::get, r.keyframes)
         if (clips.isEmpty()) {
             messages.show("Everything is removed: there is nothing to save")
@@ -105,10 +140,11 @@ class Saves(
         data object Cancelled : Outcome
     }
 
-    private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: (File, Boolean) -> Unit) {
+    /** True when the user cancelled it. */
+    private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: (File, Boolean) -> Unit): Boolean {
         val src = r.sources[0]
-        val dir = src.absoluteFile.parentFile ?: return messages.show("Can't save next to ${src.name}")
-        val target = withContext(Dispatchers.IO) { File(dir, SaveNames.cutName(src.name, "mp4") { File(dir, it).exists() }) }
+        val dir = src.absoluteFile.parentFile ?: return false.also { messages.show("Can't save next to ${src.name}") }
+        val target = withContext(Dispatchers.IO) { File(dir, targetName(r, "mp4", dir)) }
         val part = File(target.path + ".part")
         val outcome = CompletableDeferred<Outcome>()
         val transformer = Transformer.Builder(context)
@@ -146,7 +182,10 @@ class Saves(
             running.remove(task)
         }
         when (result) {
-            Outcome.Cancelled -> withContext(Dispatchers.IO) { part.delete() }
+            Outcome.Cancelled -> {
+                withContext(Dispatchers.IO) { part.delete() }
+                return true
+            }
             is Outcome.Failed -> {
                 Log.w(TAG, "Save of ${src.path} failed", result.e)
                 withContext(Dispatchers.IO) { part.delete() }
@@ -167,25 +206,32 @@ class Saves(
                 }
             }
         }
+        return false
     }
 
     /** Writes an animated cut with the GIF / WebP / APNG writers (todo §13.2) on the IO threads. */
-    fun saveAnimated(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
+    private fun saveAnimated(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
         val frames = AnimPlan.keptFrames(r.cut)
         if (frames.isEmpty()) {
             messages.show("Everything is removed: there is nothing to save")
             return
         }
-        val infos = r.anims.map { it ?: return messages.show("Only animations can be joined with animations") }
-        if (infos.any { it.kind != infos[0].kind }) return messages.show("An animation can only be joined with one of the same format")
+        val infos = animInfos(r) ?: return
         scope.launch { runAnimated(r, infos, frames, onSaved) }
     }
 
-    private suspend fun runAnimated(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: (File, Boolean) -> Unit) {
+    private fun animInfos(r: SaveRequest): List<AnimInfo>? {
+        val infos = r.anims.map { it ?: return null.also { messages.show("Only animations can be joined with animations") } }
+        if (infos.any { it.kind != infos[0].kind }) return null.also { messages.show("An animation can only be joined with one of the same format") }
+        return infos
+    }
+
+    /** True when the user cancelled it. */
+    private suspend fun runAnimated(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: (File, Boolean) -> Unit): Boolean {
         val src = r.sources[0]
-        val dir = src.absoluteFile.parentFile ?: return messages.show("Can't save next to ${src.name}")
+        val dir = src.absoluteFile.parentFile ?: return false.also { messages.show("Can't save next to ${src.name}") }
         val kind = infos[0].kind
-        val target = withContext(Dispatchers.IO) { File(dir, SaveNames.cutName(src.name, kind.ext) { File(dir, it).exists() }) }
+        val target = withContext(Dispatchers.IO) { File(dir, targetName(r, kind.ext, dir)) }
         val part = File(target.path + ".part")
         val stop = AtomicBoolean(false)
         val task = SaveTask(target.name) { stop.set(true) }
@@ -194,10 +240,12 @@ class Saves(
             task.progress = k / total.toFloat()
             stop.get()
         }
+        var cancelled = false
         val done = try {
             withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, part, progress) }
             true
         } catch (e: InterruptedException) {
+            cancelled = true
             false
         } catch (e: CutException) {
             messages.show(UiMessage(e.message ?: "This cut can't be saved", long = true))
@@ -210,6 +258,7 @@ class Saves(
             running.remove(task)
         }
         if (done) finish(r, part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
+        return cancelled
     }
 
     private fun writeAnimated(files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, part: File, progress: WriteProgress) {
