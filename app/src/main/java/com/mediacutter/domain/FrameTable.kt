@@ -1,5 +1,8 @@
 package com.mediacutter.domain
 
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
 import kotlin.math.abs
 
 /**
@@ -17,6 +20,8 @@ class FrameTable(
     val mean: FloatArray = FloatArray(timesUs.size) { Float.NaN },
     /** Frames whose [mean] is known; [diff] is known for one less (it needs the next frame). */
     val analysed: Int = 0,
+    /** The container's time of frame 0 (MPEG-TS starts anywhere); [timesUs] count from it. */
+    val baseUs: Long = 0,
 ) {
     init {
         require(keyframes.size == timesUs.size && diff.size == timesUs.size && mean.size == timesUs.size)
@@ -67,10 +72,39 @@ class FrameTable(
         val m = mean.copyOf()
         diffs.copyInto(d, from, 0, minOf(diffs.size, count - from))
         means.copyInto(m, from, 0, minOf(means.size, count - from))
-        return FrameTable(timesUs, keyframes, endUs, d, m, upTo.coerceIn(0, count))
+        return FrameTable(timesUs, keyframes, endUs, d, m, upTo.coerceIn(0, count), baseUs)
+    }
+
+    /** The cache format (todo §13.1, rule 6): versioned, every array in full. */
+    fun write(out: DataOutputStream) {
+        out.writeInt(MAGIC)
+        out.writeInt(count)
+        out.writeLong(endUs)
+        out.writeInt(analysed)
+        out.writeLong(baseUs)
+        for (t in timesUs) out.writeLong(t)
+        for (k in keyframes) out.writeBoolean(k)
+        for (d in diff) out.writeFloat(d)
+        for (m in mean) out.writeFloat(m)
     }
 
     companion object {
+        private const val MAGIC = 0x4d43_4632 // "MCF2"
+
+        fun read(input: DataInputStream): FrameTable {
+            if (input.readInt() != MAGIC) throw IOException("not a frame table")
+            val n = input.readInt()
+            if (n !in 0..20_000_000) throw IOException("bad frame count $n")
+            val end = input.readLong()
+            val analysed = input.readInt()
+            val base = input.readLong()
+            val t = LongArray(n) { input.readLong() }
+            val k = BooleanArray(n) { input.readBoolean() }
+            val d = FloatArray(n) { input.readFloat() }
+            val m = FloatArray(n) { input.readFloat() }
+            return FrameTable(t, k, end, d, m, analysed.coerceIn(0, n), base)
+        }
+
         /**
          * A table from sample times in any order (decode order for video) with their sync flags;
          * duplicate times are dropped. The last frame lasts as long as the one before it, or
@@ -95,7 +129,7 @@ class FrameTable(
                 ts.size >= 2 -> ts[ts.size - 1] - ts[ts.size - 2]
                 else -> 40_000
             }
-            return FrameTable(ts, keys, ts.last() + last)
+            return FrameTable(ts, keys, ts.last() + last, baseUs = base)
         }
 
         /** A table from per-frame delays (GIF / WebP / APNG); every frame of an animation is a keyframe for editing. */

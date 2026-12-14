@@ -2,7 +2,9 @@ package com.mediacutter.data
 
 import com.mediacutter.data.fs.FileTypes
 import com.mediacutter.data.anim.GifCodec
+import com.mediacutter.data.anim.ArraySource
 import com.mediacutter.data.anim.GifFormatException
+import com.mediacutter.data.anim.GifIndex
 import com.mediacutter.domain.model.MediaType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -132,5 +134,22 @@ class GifCodecTest {
         assertEquals(MediaType.ANIMATED, FileTypes.detect(f).type)
         assertEquals(MediaType.ANIMATED, FileTypes.byExtension("clip.mp4.gif")?.type)
         assertEquals(MediaType.PARTIAL, FileTypes.byExtension("x.mp4.crdownload")?.type)
+    }
+
+    @Test
+    fun indexFindsEveryFrameAndTheLoopBlock() {
+        val bytes = gif(6, 4, 3, 7)
+        val g = GifIndex.scan(ArraySource(bytes))
+        assertEquals(3, g.frames.size)
+        assertEquals(13L + 12, g.headerEnd)
+        assertEquals(19, g.loop!!.count())
+        assertEquals(g.loop!!.last + 1, g.frames[0].start)
+        assertEquals(g.frames[0].end, g.frames[1].start)
+        assertEquals(bytes.size - 1L, g.frames[2].end)
+        assertEquals(70, g.frames[1].delayMs)
+        assertEquals(true, g.selfContained(1))
+        // Truncated inside the last frame: the complete ones stay.
+        assertEquals(2, GifIndex.scan(ArraySource(bytes.copyOf(bytes.size - 5))).frames.size)
+        assertThrows(GifFormatException::class.java) { GifIndex.scan(ArraySource("nope, not a gif".toByteArray())) }
     }
 }

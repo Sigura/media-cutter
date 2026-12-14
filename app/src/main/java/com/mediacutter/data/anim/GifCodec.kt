@@ -71,6 +71,14 @@ private class ByteReader(file: File) : Closeable {
         }
     }
 
+    /** Moves to [pos] in the file, dropping what is buffered. */
+    fun seek(pos: Long) {
+        input.channel.position(pos)
+        this.pos = 0
+        len = 0
+        offset = pos
+    }
+
     override fun close() = input.close()
 }
 
@@ -289,6 +297,18 @@ object GifCodec {
                 if (frames == 0) throw GifFormatException("truncated GIF")
                 return false
             }
+        }
+
+        /**
+         * Goes on at the frame whose blocks start at [offset] (a `GifIndex` start) as frame [index].
+         * Only for a frame that draws the whole canvas and doesn't restore the one before it: what the
+         * canvas held is then never seen.
+         */
+        fun jumpTo(offset: Long, index: Int) {
+            r.seek(offset)
+            prevDisposal = 0
+            frames = index
+            done = false
         }
 
         override fun close() = r.close()

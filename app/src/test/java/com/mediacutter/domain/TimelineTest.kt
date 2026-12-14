@@ -81,4 +81,32 @@ class TimelineTest {
         assertEquals("clip.cut.mp4", SaveNames.cutName("clip.cut-2.mp4", "mp4") { false })
         assertEquals("anim.part-03.gif", SaveNames.partName("anim.gif", "gif", 3, 2) { false })
     }
+
+    @Test
+    fun frameTableCacheRoundTripAndAnalysis() {
+        val t = FrameTable.fromDelays(intArrayOf(100, 50, 70)).withAnalysis(0, floatArrayOf(3f, 4f), floatArrayOf(10f, 20f, 30f), 3)
+        val bytes = java.io.ByteArrayOutputStream()
+        t.write(java.io.DataOutputStream(bytes))
+        val r = FrameTable.read(java.io.DataInputStream(bytes.toByteArray().inputStream()))
+        assertEquals(t.timesUs.toList(), r.timesUs.toList())
+        assertEquals(220_000L, r.endUs)
+        assertEquals(listOf(3f, 4f), r.diff.toList().take(2))
+        assertEquals(30f, r.mean[2])
+        assertEquals(3, r.analysed)
+        assertEquals(true, r.complete)
+    }
+
+    @Test
+    fun greyMeanAndDiff() {
+        val w = 128
+        val h = 96
+        val white = IntArray(w * h) { 0xffffffff.toInt() }
+        val a = ByteArray(Grey.SIZE * Grey.SIZE)
+        Grey.fromArgb(white, w, h, a)
+        assertEquals(255f, Grey.mean(a))
+        val b = ByteArray(a.size)
+        Grey.fromArgb(IntArray(w * h), w, h, b) // transparent = black
+        assertEquals(0f, Grey.mean(b))
+        assertEquals(255f, Grey.diff(a, b))
+    }
 }

@@ -1,0 +1,40 @@
+package com.mediacutter
+
+import android.app.Application
+import android.os.StrictMode
+import com.mediacutter.data.Messages
+import com.mediacutter.data.Settings
+import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.fs.Trash
+import com.mediacutter.data.meta.MetaStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.io.File
+
+/** Manual dependency container, as in Media Viewer. */
+class MediaCutterApp : Application() {
+    /** Saves run here, so leaving the editor doesn't stop them (todo §13.1). */
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    val meta by lazy { MetaStore(this) }
+    val drafts by lazy { Drafts(File(filesDir, "drafts")) }
+    val settings by lazy { Settings(this) }
+    val messages = Messages()
+
+    /** Purges leftovers from disk on creation: first touch it off the main thread. */
+    val trash by lazy { Trash(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        appScope.launch(Dispatchers.IO) {
+            trash
+            meta.prune()
+        }
+        if (BuildConfig.DEBUG) {
+            // No main-thread disk I/O (Media Viewer README §8).
+            StrictMode.setThreadPolicy(StrictMode.ThreadPolicy.Builder().detectDiskReads().detectDiskWrites().penaltyLog().build())
+        }
+    }
+}

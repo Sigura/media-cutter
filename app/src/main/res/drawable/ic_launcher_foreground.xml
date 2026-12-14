@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A film strip with one block taken out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M26,40h22v28h-22z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M60,40h22v28h-22z" />
+    <path android:fillColor="#FF1D2733" android:pathData="M29,43h4v3h-4zM36,43h4v3h-4zM43,43h3v3h-3zM29,62h4v3h-4zM36,62h4v3h-4zM43,62h3v3h-3z" />
+    <path android:fillColor="#FF1D2733" android:pathData="M62,43h4v3h-4zM69,43h4v3h-4zM76,43h4v3h-4zM62,62h4v3h-4zM69,62h4v3h-4zM76,62h4v3h-4z" />
+    <path android:fillColor="#FFF2B33D" android:pathData="M51,34h6v40h-6z" />
+</vector>
