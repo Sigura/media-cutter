@@ -4,7 +4,7 @@
 
 ## Home screen
 
-*Open a file* picks a video, GIF, WebP or APNG. Below it, *Cuts in progress* lists the files you have started cutting, newest first; tap one to continue. On first start the app asks for access to all files, because it saves the cut next to the source.
+*Open a file* picks a video, GIF, WebP or APNG. Below it, *Cuts in progress* lists the files you have started cutting, newest first; tap one to continue, long press to remove it (the message offers *Undo*). On first start the app asks for access to all files, because it saves the cut next to the source.
 
 Files also open from other apps: *Open with*, *Edit* or *Share* a video or animated image to Media Cutter.
 
@@ -13,7 +13,7 @@ Files also open from other apps: *Open with*, *Edit* or *Share* a video or anima
 From top to bottom: the file name with *Find scenes* (or the analysis progress) and *Scenes*, the preview, the transport row, the timeline, and the action bar.
 
 - **Timeline.** The filmstrip scrolls under a playhead fixed in the centre. Drag to scrub; tap a block to select it, double tap to remove or restore it. Drag near an edge of the selected block to move that edge; it snaps to scene boundaries, the playhead and keyframes. Pinch to zoom. With a mouse: the wheel steps, `Ctrl` + wheel zooms, hovering shows the time under the pointer, and a right click opens that block's menu.
-- **Transport.** Frame back / forward (hold to repeat), *Play* / *Pause*, *Play result* (skips removed blocks), *Loop the selected block*, and the time and frame number.
+- **Transport.** Frame back / forward (hold to repeat), *Play* / *Pause*, *Play result* (skips removed blocks), *Loop the selected block*, and the time and frame number. *Pause* stops whichever playback is running. At the end of the cut, *Play* and *Play result* start over from the beginning.
 - **Action bar.** *Split*, *Remove* / *Restore*, *Remove before*, *Remove after*, *Undo*, *Redo*, and ⋮.
 - **⋮ menu.** *Save…*, *Mark in*, *Mark out*, *Remove range*, *Merge with next*, *Move block earlier* / *later*, *Append file…*, *Remove all static*, *Remove all blank*, *Find scenes*, *Sensitivity…*, *Longest group* (off, or a length in seconds), *No quality loss* (videos) and *Hide removed*.
 
@@ -23,7 +23,7 @@ Removed blocks stay on the timeline, dimmed; *Hide removed* shrinks them to stub
 
 The app looks for scene changes in the background and splits the cut at them. Blank stretches (nearly black or white) and static ones get a badge, and a group longer than *Longest group* (5 s by default) is divided evenly. Videos longer than 10 minutes are analysed only when you tap *Find scenes*. *Sensitivity…* moves between fewer and more scenes and regroups at once; boundaries you placed yourself never move.
 
-*Scenes* shows the blocks as tiles (first, middle and last frame, length, badge): in a panel beside or under the preview on large screens, in a sheet over the preview on phones. Tap a tile to remove or restore it, long press to play it in a loop, tap its time to jump the timeline there, and drag its handle to move the block. *Select* removes or restores several at once.
+*Scenes* shows the blocks as tiles (first, middle and last frame, length, badge): in a panel beside or under the preview on large screens, in a sheet over the preview on phones. Tap a tile to remove or restore it, long press to play it in a loop, tap its time to jump the timeline there, and drag its handle to move the block. *Select* removes or restores several at once; *All* / *None* picks every block or clears the pick.
 
 ### Keys
 

@@ -12,7 +12,7 @@
 | Animated GIF, WebP and APNG | ✅ |
 | *Open a file* on the home screen; *Open with*, *Edit* and *Share* from other apps (Media Viewer, file managers, galleries) | ✅ |
 | File type from the extension, or from the first 200 bytes when the extension is missing or wrong | ✅ |
-| Cuts in progress listed on the home screen; reopening a file continues its cut (draft keyed by path, size and modification time, so a changed file starts over) | ✅ |
+| Cuts in progress listed on the home screen; reopening a file continues its cut (draft keyed by path, size and modification time, so a changed file starts over); long press removes one, with *Undo* | ✅ |
 | *Append file*: a second file of the same kind joins the cut (videos with videos, animations with animations) | ✅ |
 
 ### Editing

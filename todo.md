@@ -52,4 +52,7 @@ Left:
 - Android TV: focus returns to the editor after ⋮ and after dialogs (Save, Sensitivity); the D-pad may not reach the scenes tiles in the wide layout.
 - Mouse: the right-click block menu opens at the pointer on the timeline.
 - Dragging tiles in the scenes grid (panel and sheet), including at the grid's edges.
+- Playback: *Pause* stops *Play result* and the block loop; *Play* / *Play result* at the end of the cut start over, for video and animations.
+- Home: a cut closed with Back shows at once under *Cuts in progress*; long press removes it, *Undo* brings it back.
+- A save to a folder that can't be written to (SD card, another app's folder) names the folder in its message.
 - Tabletop layout on a foldable: the preview ends at the hinge, the layout follows the fold opening and closing.
