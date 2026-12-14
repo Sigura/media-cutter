@@ -265,8 +265,14 @@ class CutEditor(
     /** The cut as it is now, for a save that runs on after further edits. */
     fun saveRequest(replaceOriginal: Boolean) = SaveRequest(
         sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode,
-        replaceOriginal && !isCopy, saveDir,
+        replaceOriginal && !isCopy, saveDir, videoBitrate = videoBitrate(),
     )
+
+    /** The bitrate an *Exact* save asks the encoder for: from the first source and the *Quality* setting. */
+    fun videoBitrate(): Int? {
+        val v = sources[0] as? Source.Video ?: return null
+        return ExportPlan.videoBitrate(v.info.bitrate, v.size, tables[0].endUs, v.info.otherBitrate, settings.quality)
+    }
 
     // ------------------------------------------------------------------ scenes
 
@@ -279,7 +285,7 @@ class CutEditor(
         if (old.sensitivity != settings.sensitivity || old.limitSec != settings.limitSec) {
             for (s in sources.indices) regroup(s)
         }
-        if (old.saveMode != settings.saveMode) version++
+        if (old.saveMode != settings.saveMode || old.quality != settings.quality) version++
     }
 
     private fun regroup(source: Int) {

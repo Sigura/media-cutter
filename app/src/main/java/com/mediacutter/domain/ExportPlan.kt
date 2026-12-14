@@ -6,8 +6,29 @@ data class Clip(val source: Int, val first: Int, val last: Int, val startUs: Lon
     val frames: Int get() = last - first + 1
 }
 
+/** *Quality* of a re-encoded video: the source's bitrate, more, or less. */
+enum class Quality(val factor: Double) { SAME(1.0), HIGHER(1.5), SMALLER(0.5) }
+
 /** What a save writes (todo §13.1). */
 object ExportPlan {
+    /** No re-encode goes below this, whatever the source says. */
+    const val MIN_VIDEO_BPS = 250_000
+
+    /**
+     * The bitrate to re-encode a video at: the source track's ([trackBps]), else the file's average
+     * less its other tracks ([otherBps]), times [quality]'s factor. Null when the source doesn't say
+     * and the file can't tell (the encoder's default is used then).
+     */
+    fun videoBitrate(trackBps: Int, fileBytes: Long, durationUs: Long, otherBps: Int, quality: Quality): Int? {
+        val base = when {
+            trackBps > 0 -> trackBps.toLong()
+            fileBytes > 0 && durationUs > 0 -> fileBytes * 8 * 1_000_000 / durationUs - otherBps
+            else -> return null
+        }
+        if (base <= 0) return null
+        return (base * quality.factor).toLong().coerceIn(MIN_VIDEO_BPS.toLong(), Int.MAX_VALUE.toLong()).toInt()
+    }
+
     /**
      * The kept segments in output order as clips; neighbours that go on in the same source become
      * one clip. In [keyframeMode] (*No quality loss*) a clip starts at the keyframe at or before

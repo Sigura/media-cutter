@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -21,11 +23,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mediacutter.data.SaveMode
 import com.mediacutter.data.save.SaveTask
+import com.mediacutter.domain.Quality
 import com.mediacutter.domain.Ruler
 import com.mediacutter.domain.SaveNames
 import kotlinx.coroutines.Dispatchers
@@ -74,6 +78,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                     Choice("No quality loss", "Cuts move to keyframes; the streams are copied", editor.settings.saveMode == SaveMode.KEYFRAMES) {
                         editor.updateSettings { it.copy(saveMode = SaveMode.KEYFRAMES) }
                     }
+                    if (editor.settings.saveMode == SaveMode.EXACT) QualityRow(editor)
                 }
                 if (kept > 1) {
                     Row(Modifier.fillMaxWidth().clickable { eachBlock = !eachBlock }, verticalAlignment = Alignment.CenterVertically) {
@@ -92,6 +97,27 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
             }
         },
     )
+}
+
+/** *Quality* of an *Exact* save: the source's bitrate, more, or less. */
+@Composable
+private fun QualityRow(editor: CutEditor) {
+    val bps = editor.videoBitrate()
+    Text(
+        "Quality" + if (bps != null) " · %.1f Mbit/s".format(bps / 1e6) else "",
+        fontSize = 13.sp, color = Color(0xFFB0BAC5), modifier = Modifier.padding(start = 12.dp, top = 4.dp),
+    )
+    Row(Modifier.fillMaxWidth().selectableGroup()) {
+        for ((q, label) in listOf(Quality.SAME to "Same as source", Quality.HIGHER to "Higher", Quality.SMALLER to "Smaller")) {
+            Row(
+                Modifier.weight(1f).selectable(editor.settings.quality == q, role = Role.RadioButton) { editor.updateSettings { it.copy(quality = q) } },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = editor.settings.quality == q, onClick = null, modifier = Modifier.padding(8.dp))
+                Text(label, fontSize = 13.sp)
+            }
+        }
+    }
 }
 
 @Composable

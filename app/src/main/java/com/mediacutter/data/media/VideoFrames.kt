@@ -20,6 +20,10 @@ class VideoInfo(
     val hasAudio: Boolean,
     /** A platform decoder for the video track exists. */
     val decodable: Boolean,
+    /** The video track's bitrate as the container states it, 0 when it doesn't. */
+    val bitrate: Int = 0,
+    /** The other tracks' stated bitrates together. */
+    val otherBitrate: Int = 0,
 )
 
 /**
@@ -36,6 +40,8 @@ class VideoFrames(private val path: String) {
             val f = ex.getTrackFormat(v)
             val mime = f.getString(MediaFormat.KEY_MIME) ?: ""
             val hasAudio = (0 until ex.trackCount).any { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true }
+            val bitrate = f.bitrate()
+            val other = (0 until ex.trackCount).filter { it != v }.sumOf { ex.getTrackFormat(it).bitrate() }
             val decodable = try {
                 f.setString(MediaFormat.KEY_FRAME_RATE, null)
                 MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(f) != null
@@ -46,7 +52,7 @@ class VideoFrames(private val path: String) {
                 f.getInteger(MediaFormat.KEY_WIDTH), f.getInteger(MediaFormat.KEY_HEIGHT),
                 if (f.containsKey(MediaFormat.KEY_ROTATION)) f.getInteger(MediaFormat.KEY_ROTATION) else 0,
                 if (f.containsKey(MediaFormat.KEY_DURATION)) f.getLong(MediaFormat.KEY_DURATION) else 0L,
-                mime, hasAudio, decodable,
+                mime, hasAudio, decodable, bitrate, other,
             )
         } finally {
             ex.release()
@@ -217,6 +223,8 @@ class VideoFrames(private val path: String) {
         track.containsKey(MediaFormat.KEY_COLOR_RANGE) -> track.getInteger(MediaFormat.KEY_COLOR_RANGE)
         else -> MediaFormat.COLOR_RANGE_LIMITED
     }
+
+    private fun MediaFormat.bitrate(): Int = if (containsKey(MediaFormat.KEY_BIT_RATE)) getInteger(MediaFormat.KEY_BIT_RATE) else 0
 
     private fun videoTrack(ex: MediaExtractor): Int? =
         (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }

@@ -85,6 +85,19 @@ class TimelineTest {
     }
 
     @Test
+    fun videoBitrateFollowsTheSource() {
+        // The track says 8 Mbit/s.
+        assertEquals(8_000_000, ExportPlan.videoBitrate(8_000_000, 0, 0, 0, Quality.SAME))
+        assertEquals(12_000_000, ExportPlan.videoBitrate(8_000_000, 0, 0, 0, Quality.HIGHER))
+        assertEquals(4_000_000, ExportPlan.videoBitrate(8_000_000, 0, 0, 0, Quality.SMALLER))
+        // 100 MB over 100 s is 8 Mbit/s in all; 128 kbit/s of it is sound.
+        assertEquals(7_872_000, ExportPlan.videoBitrate(0, 100_000_000, 100_000_000, 128_000, Quality.SAME))
+        assertEquals(null, ExportPlan.videoBitrate(0, 0, 100_000_000, 0, Quality.SAME))
+        assertEquals(null, ExportPlan.videoBitrate(0, 1000, 0, 0, Quality.SAME))
+        assertEquals(ExportPlan.MIN_VIDEO_BPS, ExportPlan.videoBitrate(100_000, 0, 0, 0, Quality.SMALLER))
+    }
+
+    @Test
     fun frameTableCacheRoundTripAndAnalysis() {
         val t = FrameTable.fromDelays(intArrayOf(100, 50, 70)).withAnalysis(0, floatArrayOf(3f, 4f), floatArrayOf(10f, 20f, 30f), 3)
         val bytes = java.io.ByteArrayOutputStream()

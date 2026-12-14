@@ -25,10 +25,12 @@ public final class Transformer {
     public Builder removeListener(Listener listener) { return this; }
     public Builder removeAllListeners() { return this; }
     public Builder setUsePlatformDiagnostics(boolean enabled) { return this; }
+    public Builder setEncoderFactory(Codec.EncoderFactory encoderFactory) { return this; }
     public Transformer build() { return null; }
   }
   public interface Listener {
     default void onCompleted(Composition composition, ExportResult exportResult) {}
     default void onError(Composition composition, ExportResult exportResult, ExportException exportException) {}
+    default void onFallbackApplied(Composition composition, TransformationRequest originalTransformationRequest, TransformationRequest fallbackTransformationRequest) {}
   }
 }

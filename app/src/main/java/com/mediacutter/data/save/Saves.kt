@@ -16,12 +16,15 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.TransformationRequest
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import com.mediacutter.data.Messages
 import com.mediacutter.data.UiMessage
 import com.mediacutter.data.anim.ApngInput
@@ -83,6 +86,8 @@ data class SaveRequest(
     val replaceOriginal: Boolean,
     /** The folder the result goes to. */
     val dir: File,
+    /** The bitrate a re-encoded video asks for; null leaves it to the encoder. */
+    val videoBitrate: Int? = null,
     /** Set for one file of *Each kept block as its own file*: named `name.cut-NN.ext`. */
     val part: SavePart? = null,
 )
@@ -241,7 +246,8 @@ class Saves(
         val part = File(target.path + ".part")
         return withPart(part) {
             val outcome = CompletableDeferred<Outcome>()
-            val transformer = Transformer.Builder(context)
+            var note: String? = null
+            val builder = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         outcome.complete(Outcome.Done(exportResult))
@@ -250,8 +256,19 @@ class Saves(
                     override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                         outcome.complete(Outcome.Failed(exportException))
                     }
+
+                    override fun onFallbackApplied(composition: Composition, original: TransformationRequest, fallback: TransformationRequest) {
+                        Log.i(TAG, "Save of ${src.path}: encoder fallback, HDR mode ${original.hdrMode} -> ${fallback.hdrMode}")
+                        // An HDR source on a device with no HDR encoder is tone-mapped to SDR.
+                        if (fallback.hdrMode != original.hdrMode) note = "as SDR: this device can't encode HDR"
+                    }
                 })
-                .build()
+            val bps = r.videoBitrate
+            if (!r.keyframes && bps != null) {
+                val settings = VideoEncoderSettings.Builder().setBitrate(bps).build()
+                builder.setEncoderFactory(DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(settings).build())
+            }
+            val transformer = builder.build()
             val task = SaveTask(target.name) {
                 transformer.cancel()
                 outcome.complete(Outcome.Cancelled)
@@ -296,7 +313,7 @@ class Saves(
                         withContext(Dispatchers.IO) { part.delete() }
                         offerExact(r, "This video can't be cut without re-encoding", onSaved)
                     } else {
-                        finish(r, part, target, onSaved)
+                        finish(r, part, target, onSaved, note)
                     }
                 }
             }
@@ -390,7 +407,8 @@ class Saves(
     }
 
     /** Renames the finished [part]; with *Replace original* the original goes to the trash, with Undo. */
-    private suspend fun finish(r: SaveRequest, part: File, target: File, onSaved: (File, Boolean) -> Unit) {
+    private suspend fun finish(r: SaveRequest, part: File, target: File, onSaved: (File, Boolean) -> Unit, note: String? = null) {
+        val how = note?.let { " ($it)" }.orEmpty()
         val src = r.sources[0]
         if (!withContext(Dispatchers.IO) { part.renameTo(target) }) {
             withContext(Dispatchers.IO) { part.delete() }
@@ -400,7 +418,7 @@ class Saves(
         if (!r.replaceOriginal) {
             Paths.scan(context, target.path)
             onSaved(target, false)
-            messages.show(UiMessage("Saved ${target.name}", long = true))
+            messages.show(UiMessage("Saved ${target.name}$how", long = true))
             return
         }
         val replaced = withContext(Dispatchers.IO) {
@@ -421,7 +439,7 @@ class Saves(
         onSaved(final, true)
         messages.show(
             UiMessage(
-                "Saved ${final.name}; the original is kept in the trash for 7 days",
+                "Saved ${final.name}$how; the original is kept in the trash for 7 days",
                 actionLabel = "Undo",
                 onAction = {
                     scope.launch(Dispatchers.IO) {
