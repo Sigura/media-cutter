@@ -80,9 +80,12 @@ fun SettingsScreen(settings: CutSettings, onChange: ((CutSettings) -> CutSetting
                 Choice("No quality loss", "The streams are copied; cuts move inward to keyframes", settings.saveMode == SaveMode.KEYFRAMES) {
                     onChange { it.copy(saveMode = SaveMode.KEYFRAMES) }
                 }
-                Text("Quality of an exact save", Modifier.padding(top = 12.dp))
-                for ((q, label) in listOf(Quality.SAME to "Same as source", Quality.HIGHER to "Higher", Quality.SMALLER to "Smaller")) {
-                    Choice(label, null, settings.quality == q) { onChange { it.copy(quality = q) } }
+                // As in the save dialog: a copy keeps the source's quality, so the choice only shows for Exact.
+                if (settings.saveMode == SaveMode.EXACT) {
+                    Text("Quality", Modifier.padding(top = 12.dp))
+                    for ((q, label) in listOf(Quality.SAME to "Same as source", Quality.HIGHER to "Higher", Quality.SMALLER to "Smaller")) {
+                        Choice(label, null, settings.quality == q) { onChange { it.copy(quality = q) } }
+                    }
                 }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
                 Section("Timeline")
