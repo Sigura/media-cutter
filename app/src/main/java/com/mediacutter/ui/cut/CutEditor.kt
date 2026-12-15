@@ -175,6 +175,21 @@ class CutEditor(
 
     fun removeAll(label: GroupLabel) = apply(cut.removeAll(label))
 
+    /** Splits each of the blocks [indices] into [n] equal parts, at keyframes in *No quality loss*; one undo step. */
+    fun splitEqual(indices: Collection<Int>, n: Int) {
+        var c = cut
+        // From the last, so a split doesn't shift the indices still to come.
+        for (i in indices.sortedDescending()) {
+            if (i !in c.segments.indices) continue
+            val t = table(c[i].source)
+            c = c.splitEqual(i, n) { if (keyframeMode) t.nearestKeyframe(it) else it }
+        }
+        apply(c)
+    }
+
+    /** Unites the runs of neighbouring blocks among [indices] that go on in the same file. */
+    fun merge(indices: Collection<Int>) = apply(cut.merge(indices))
+
     /** Drags the edge before block [i] to [frame]; one undo step per drag ([dragId]). */
     fun moveBoundary(i: Int, frame: Int, dragId: Int) {
         val f = if (keyframeMode) table(cut[i].source).nearestKeyframe(frame) else frame

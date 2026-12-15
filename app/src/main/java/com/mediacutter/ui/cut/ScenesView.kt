@@ -8,6 +8,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -82,6 +83,7 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
     var dragFrom by remember { mutableStateOf(-1) }
     var dragBy by remember { mutableStateOf(Offset.Zero) }
     var dropAt by remember { mutableStateOf(-1) }
+    var splitting by remember { mutableStateOf(false) }
 
     // The tile whose rectangle holds the dragged tile's centre; the last one while over a gap.
     fun dropTarget(): Int {
@@ -114,6 +116,16 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                     picked = if (picked.size == cut.size) emptySet() else cut.segments.indices.toSet()
                 }) { Text(if (picked.size == cut.size) "None" else "All") }
                 TextButton(onClick = {
+                    selecting = false
+                    picked = emptySet()
+                }) { Text("Done") }
+            } else {
+                TextButton(onClick = { selecting = true }) { Text("Select") }
+            }
+        }
+        if (selecting) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = {
                     editor.setRemoved(picked, true)
                     picked = emptySet()
                 }, enabled = picked.isNotEmpty()) { Text("Remove") }
@@ -121,12 +133,18 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                     editor.setRemoved(picked, false)
                     picked = emptySet()
                 }, enabled = picked.isNotEmpty()) { Text("Restore") }
+                TextButton(onClick = { splitting = true }, enabled = picked.isNotEmpty()) { Text("Split…") }
                 TextButton(onClick = {
-                    selecting = false
+                    editor.merge(picked)
                     picked = emptySet()
-                }) { Text("Done") }
-            } else {
-                TextButton(onClick = { selecting = true }) { Text("Select") }
+                }, enabled = cut.merge(picked) !== cut) { Text("Unite") }
+            }
+        }
+        if (splitting) {
+            SplitDialog(picked.size, onDismiss = { splitting = false }) { n ->
+                editor.splitEqual(picked, n)
+                picked = emptySet()
+                splitting = false
             }
         }
         val keys = remember(cut) { cut.keys() }
@@ -228,4 +246,28 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
             }
         }
     }
+}
+
+/** *Split…* of the scenes grid: how many equal parts each picked block becomes. */
+@Composable
+private fun SplitDialog(blocks: Int, onDismiss: () -> Unit, onSplit: (Int) -> Unit) {
+    var n by remember { mutableStateOf(2) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = { TextButton(onClick = { onSplit(n) }) { Text("Split") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = { Text("Split into equal parts") },
+        text = {
+            Column {
+                Text(if (blocks == 1) "The block becomes $n blocks of equal length." else "Each of the $blocks blocks becomes $n blocks of equal length.", fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Parts", Modifier.weight(1f))
+                    TextButton(onClick = { n = (n - 1).coerceAtLeast(2) }) { Text("−") }
+                    Text("$n")
+                    TextButton(onClick = { n = (n + 1).coerceAtMost(50) }) { Text("+") }
+                }
+                Text("Drag the borders on the timeline to adjust them.", Modifier.padding(top = 8.dp), fontSize = 12.sp)
+            }
+        },
+    )
 }

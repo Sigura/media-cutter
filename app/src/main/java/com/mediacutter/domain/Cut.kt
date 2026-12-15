@@ -143,6 +143,42 @@ class Cut(val segments: List<Segment>) {
         return replace(i, i + 1, listOf(a.copy(last = b.last, label = if (a.label == b.label) a.label else GroupLabel.NONE)))
     }
 
+    /**
+     * Splits segment [i] into [n] parts of nearly equal length, with user boundaries. [snap] moves
+     * each boundary (to a keyframe); boundaries that land on the segment's start or on each other are dropped.
+     */
+    fun splitEqual(i: Int, n: Int, snap: (Int) -> Int = { it }): Cut {
+        if (i !in segments.indices || n < 2) return this
+        val s = segments[i]
+        val starts = (1 until n).map { snap(s.first + (it.toLong() * s.frames / n).toInt()) }
+            .filter { it in s.first + 1..s.last }.distinct().sorted()
+        if (starts.isEmpty()) return this
+        val firsts = listOf(s.first) + starts
+        val parts = firsts.mapIndexed { k, f ->
+            val last = if (k + 1 < firsts.size) firsts[k + 1] - 1 else s.last
+            if (k == 0) s.copy(last = last) else s.copy(first = f, last = last, boundary = BoundaryKind.USER)
+        }
+        return replace(i, i, parts)
+    }
+
+    /**
+     * Unites each run of neighbouring [indices] whose segments go on in the same source, as
+     * [mergeWithNext] does; the first segment of a run keeps its state.
+     */
+    fun merge(indices: Collection<Int>): Cut {
+        val out = ArrayList<Segment>(segments.size)
+        for (i in segments.indices) {
+            val s = segments[i]
+            val prev = out.lastOrNull()
+            if (prev != null && i in indices && i - 1 in indices && movable(i)) {
+                out[out.size - 1] = prev.copy(last = s.last, label = if (prev.label == s.label) prev.label else GroupLabel.NONE)
+            } else {
+                out.add(s)
+            }
+        }
+        return if (out.size == segments.size) this else Cut(out)
+    }
+
     /** A copy of segment [i] right after it, starting with a user boundary. */
     fun duplicate(i: Int): Cut =
         if (i !in segments.indices) this else replace(i, i, listOf(segments[i], segments[i].copy(boundary = BoundaryKind.USER)))

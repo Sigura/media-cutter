@@ -179,4 +179,36 @@ class CutTest {
         // The copy saves as its own clip; the block after it goes on from it in the file and joins it.
         assertEquals(2, ExportPlan.clips(c, { FrameTable(LongArray(100) { it * 40_000L }, BooleanArray(100) { true }, 4_000_000) }, false).size)
     }
+
+    @Test
+    fun splitEqualParts() {
+        val c = Cut.whole(0, 100).toggle(0).splitEqual(0, 3)
+        assertEquals(listOf(Triple(0, 32, true), Triple(33, 65, true), Triple(66, 99, true)), ranges(c))
+        assertEquals(listOf(BoundaryKind.START, BoundaryKind.USER, BoundaryKind.USER), c.segments.map { it.boundary })
+        assertSame(c, c.splitEqual(0, 1))
+        assertEquals(listOf(Triple(0, 32, true), Triple(33, 48, true), Triple(49, 65, true), Triple(66, 99, true)), ranges(c.splitEqual(1, 2)))
+    }
+
+    @Test
+    fun splitEqualSnapsAndDropsDuplicates() {
+        val c = Cut.whole(0, 100)
+        // Keyframes every 40 frames: 25 snaps to the start and is dropped, 50 and 75 both snap to 40.
+        val k = c.splitEqual(0, 4) { it / 40 * 40 }
+        assertEquals(listOf(Triple(0, 39, false), Triple(40, 99, false)), ranges(k))
+        assertSame(c, c.splitEqual(0, 4) { 0 })
+        assertEquals(3, Cut.whole(0, 3).splitEqual(0, 10).size)
+    }
+
+    @Test
+    fun mergeUnitesRunsOfPickedNeighbours() {
+        val c = Cut.whole(0, 100).split(p(30)).split(p(60)).split(p(80))
+        assertEquals(listOf(Triple(0, 59, false), Triple(60, 79, false), Triple(80, 99, false)), ranges(c.merge(setOf(0, 1))))
+        assertEquals(listOf(Triple(0, 29, false), Triple(30, 99, false)), ranges(c.merge(setOf(1, 2, 3))))
+        assertEquals(listOf(Triple(0, 99, false)), ranges(c.merge(setOf(0, 1, 2, 3))))
+        assertSame(c, c.merge(setOf(0, 2)))
+        // A moved block doesn't go on in the source, so it stays apart.
+        val m = c.move(3, 1)
+        assertSame(m, m.merge(setOf(0, 1)))
+        assertEquals(listOf(Triple(0, 29, false), Triple(80, 99, false), Triple(30, 79, false)), ranges(m.merge(setOf(2, 3))))
+    }
 }
