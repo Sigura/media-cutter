@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,6 +77,7 @@ import com.mediacutter.ui.AppState
 import com.mediacutter.ui.CrashActivity
 import com.mediacutter.ui.Desktop
 import com.mediacutter.ui.Screen
+import com.mediacutter.ui.SettingsScreen
 import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
 import com.mediacutter.ui.cut.CutScreen
@@ -246,6 +248,11 @@ class MainActivity : ComponentActivity() {
                 is Screen.Opening -> Opening(s)
                 is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
             }
+            if (app.state.settingsOpen) {
+                val editor = (app.state.screen as? Screen.Editing)?.editor
+                val settings by app.settings.value.collectAsState()
+                SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.state.settingsOpen = false }
+            }
             Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 72.dp)) {
                 SnackbarHost(snackbar)
                 SaveProgress(app.saves.running)
@@ -274,7 +281,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { Text("Allow access") }
             }
-            Button(onClick = onOpen) { Text("Open a file") }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = onOpen) { Text("Open a file") }
+                OutlinedButton(onClick = { app.state.settingsOpen = true }) { Text("Settings") }
+            }
             val drafts = app.state.drafts
             val trashed by produceState(emptyList<Trash.Ticket>()) {
                 withContext(Dispatchers.IO) { app.trash }.items.collect { value = it }
@@ -378,7 +388,7 @@ class MainActivity : ComponentActivity() {
         CompositionLocalProvider(LocalThumbs provides thumbs) {
             CutScreen(
                 editor, thumbs, preview,
-                CutActions(back = ::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop, tv = tv),
+                CutActions(back = ::closeEditor, save = { saving = true }, append = onAppend, settings = { app.state.settingsOpen = true }, desktop = desktop, tv = tv),
                 tabletopHinge = hinge?.bounds,
             )
         }

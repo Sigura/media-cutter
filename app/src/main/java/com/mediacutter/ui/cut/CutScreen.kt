@@ -85,7 +85,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.mediacutter.data.CutSettings
 import com.mediacutter.data.SaveMode
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.domain.GroupLabel
@@ -94,7 +93,6 @@ import com.mediacutter.domain.SceneParams
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /** The filmstrip thumbnails of the open editor, for the timeline and the scenes grid. */
 val LocalThumbs = staticCompositionLocalOf<Thumbs> { error("no thumbnails") }
@@ -104,6 +102,7 @@ class CutActions(
     val back: () -> Unit,
     val save: () -> Unit,
     val append: () -> Unit,
+    val settings: () -> Unit,
     val desktop: Boolean,
     /** Android TV: the remote reaches ⋮ with a long press on the centre key or the menu key. */
     val tv: Boolean,
@@ -348,7 +347,6 @@ private fun RepeatButton(icon: ImageVector, label: String, onStep: () -> Unit) {
 @Composable
 private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, menu: Boolean, onMenu: (Boolean) -> Unit, onScenes: (() -> Unit)?) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
-    var sensitivity by remember { mutableStateOf(false) }
     val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
     val removed = editor.cut[i.coerceIn(0, editor.cut.size - 1)].removed
     Row(Modifier.fillMaxWidth().background(Color(0xFF14181D)).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -387,7 +385,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
                 item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
                 item("Remove all blank", editor.cut.segments.any { it.label == GroupLabel.BLANK && !it.removed }) { editor.removeAll(GroupLabel.BLANK) }()
                 item("Find scenes", editor.tables.any { !it.complete } && !editor.analysing) { editor.findScenes() }()
-                item("Scene groups…") { sensitivity = true }()
+                item("Settings…") { actions.settings() }()
                 HorizontalDivider()
                 if (editor.isVideo) {
                     DropdownMenuItem(
@@ -408,7 +406,6 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
             }
         }
     }
-    if (sensitivity) SensitivityDialog(editor) { sensitivity = false }
 }
 
 @Composable
@@ -425,50 +422,4 @@ private fun Action(icon: ImageVector, label: String, enabled: Boolean = true, mo
         Icon(icon, label, tint = if (enabled) Color.White else Color.Gray)
         Text(label, color = if (enabled) Color(0xFFCFD8E3) else Color.Gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-}
-
-/** The detector's settings regroup at once from the stored arrays: no new decode (todo §13.1). */
-@Composable
-private fun SensitivityDialog(editor: CutEditor, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        title = { Text("Scene groups") },
-        text = {
-            Column {
-                GroupSettings(editor.settings, editor::updateSettings)
-                Text("${editor.cut.size} blocks", Modifier.padding(top = 8.dp))
-            }
-        },
-    )
-}
-
-@Composable
-internal fun GroupSettings(settings: CutSettings, onChange: ((CutSettings) -> CutSettings) -> Unit) {
-    Text("Scene sensitivity")
-    Slider(value = settings.sensitivity, onValueChange = { v -> onChange { it.copy(sensitivity = v) } })
-    Row {
-        Text("Fewer scenes", fontSize = 12.sp)
-        Spacer(Modifier.weight(1f))
-        Text("More scenes", fontSize = 12.sp)
-    }
-    StepSlider("Longest group", settings.limitSec, SceneParams.LONGEST) { v -> onChange { it.copy(limitSec = v) } }
-    StepSlider("Shortest group", settings.minSec, SceneParams.SHORTEST) { v -> onChange { it.copy(minSec = v) } }
-}
-
-/** A slider over fixed positions in seconds; the first, 0, is *Off*. */
-@Composable
-private fun StepSlider(label: String, sec: Double, steps: List<Double>, onChange: (Double) -> Unit) {
-    val i = SceneParams.nearest(steps, sec)
-    Row(Modifier.padding(top = 12.dp)) {
-        Text(label)
-        Spacer(Modifier.weight(1f))
-        Text(if (sec <= 0) "Off" else "${sec.toString().removeSuffix(".0")} s")
-    }
-    Slider(
-        value = i.toFloat(),
-        onValueChange = { v -> steps[v.roundToInt().coerceIn(steps.indices)].let { if (it != sec) onChange(it) } },
-        valueRange = 0f..(steps.size - 1).toFloat(),
-        steps = steps.size - 2,
-    )
 }
