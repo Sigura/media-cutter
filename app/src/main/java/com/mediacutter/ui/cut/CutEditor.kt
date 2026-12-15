@@ -278,9 +278,10 @@ class CutEditor(
     fun segmentDurationUs(s: Segment): Long = table(s.source).spanUs(s.first, s.last)
 
     /** The cut as it is now, for a save that runs on after further edits. */
-    fun saveRequest(replaceOriginal: Boolean, withoutSound: Boolean = false) = SaveRequest(
+    fun saveRequest(replaceOriginal: Boolean, withoutSound: Boolean = false, smoothSeams: Boolean = false) = SaveRequest(
         sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode,
         replaceOriginal && !isCopy, saveDir, videoBitrate = videoBitrate(), hasSound = hasSound, withoutSound = withoutSound,
+        smoothSeams = smoothSeams,
     )
 
     /** A video source with a sound track. */

@@ -373,10 +373,10 @@ class MainActivity : ComponentActivity() {
         }
         var saving by remember(editor) { mutableStateOf(false) }
         if (saving) {
-            SaveDialog(editor, onSave = { replace, eachBlock, withoutSound ->
+            SaveDialog(editor, onSave = { replace, eachBlock, withoutSound, smoothSeams ->
                 saving = false
                 askForNotifications()
-                save(editor, replace, eachBlock, withoutSound)
+                save(editor, replace, eachBlock, withoutSound, smoothSeams)
             }, onDismiss = { saving = false })
         }
         BackHandler { closeEditor() }
@@ -404,8 +404,8 @@ class MainActivity : ComponentActivity() {
         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2)
     }
 
-    private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) {
-        val r = editor.saveRequest(replaceOriginal, withoutSound)
+    private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean, smoothSeams: Boolean) {
+        val r = editor.saveRequest(replaceOriginal, withoutSound, smoothSeams)
         val files = if (eachBlock) r.cut.segments.count { !it.removed } else 1
         var saved = 0
         val forCaller = returnsResult

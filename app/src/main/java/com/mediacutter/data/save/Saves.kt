@@ -31,6 +31,7 @@ import com.mediacutter.data.exportErrorText
 import com.mediacutter.data.anim.ApngInput
 import com.mediacutter.data.anim.ApngWriter
 import com.mediacutter.data.anim.CutException
+import com.mediacutter.data.anim.FadedCanvases
 import com.mediacutter.data.anim.FileSource
 import com.mediacutter.data.anim.GifInput
 import com.mediacutter.data.anim.GifWriter
@@ -47,7 +48,9 @@ import com.mediacutter.data.media.PlatformWebpEncoder
 import com.mediacutter.domain.AnimPlan
 import com.mediacutter.domain.Clip
 import com.mediacutter.domain.Cut
+import com.mediacutter.domain.Fade
 import com.mediacutter.domain.FramePos
+import com.mediacutter.domain.Seams
 import com.mediacutter.domain.ExportPlan
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.SaveNames
@@ -93,6 +96,8 @@ data class SaveRequest(
     val hasSound: Boolean = false,
     /** The result has no sound track. */
     val withoutSound: Boolean = false,
+    /** Animations: fade the jumps next to duplicated blocks ([Seams]). */
+    val smoothSeams: Boolean = false,
     /** Set for one file of *Each kept block as its own file*: named `name.cut-NN.ext`. */
     val part: SavePart? = null,
 )
@@ -380,7 +385,8 @@ class Saves(
             }
             var cancelled = false
             val done = try {
-                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, part, progress) }
+                val fades = if (r.smoothSeams) Seams.fades(r.cut, frames) else emptyMap()
+                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, fades, part, progress) }
                 true
             } catch (e: InterruptedException) {
                 cancelled = true
@@ -400,22 +406,25 @@ class Saves(
         }
     }
 
-    private fun writeAnimated(files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, part: File, progress: WriteProgress) {
+    private fun writeAnimated(
+        files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, fades: Map<Int, Fade>, part: File, progress: WriteProgress,
+    ) {
         val srcs = files.map { FileSource(it) }
         try {
-            AnimCanvases(files, infos).use { canvases ->
+            AnimCanvases(files, infos).use { decoded ->
+                val canvases = if (fades.isEmpty()) decoded else FadedCanvases(decoded)
                 when (kind) {
                     AnimKind.GIF -> {
                         val inputs = srcs.mapIndexed { i, s -> GifInput(s, infos[i].gif!!) }
-                        BufferedOutputStream(FileOutputStream(part)).use { GifWriter.write(inputs, GifWriter.plan(inputs, frames), canvases, it, progress) }
+                        BufferedOutputStream(FileOutputStream(part)).use { GifWriter.write(inputs, GifWriter.plan(inputs, frames, fades), canvases, it, progress) }
                     }
                     AnimKind.WEBP -> {
                         val inputs = srcs.mapIndexed { i, s -> WebpInput(s, infos[i].webp!!) }
-                        WebpWriter.write(inputs, WebpWriter.plan(inputs, frames), canvases, PlatformWebpEncoder, part, progress)
+                        WebpWriter.write(inputs, WebpWriter.plan(inputs, frames, fades), canvases, PlatformWebpEncoder, part, progress)
                     }
                     AnimKind.APNG -> {
                         val inputs = srcs.mapIndexed { i, s -> ApngInput(s, infos[i].apng!!) }
-                        BufferedOutputStream(FileOutputStream(part)).use { ApngWriter.write(inputs, ApngWriter.plan(inputs, frames), canvases, it, progress) }
+                        BufferedOutputStream(FileOutputStream(part)).use { ApngWriter.write(inputs, ApngWriter.plan(inputs, frames, fades), canvases, it, progress) }
                     }
                 }
             }
