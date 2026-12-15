@@ -46,26 +46,27 @@ fun saveExtension(editor: CutEditor): String = if (editor.isVideo) "mp4" else ed
 @Composable
 fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) -> Unit, onDismiss: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
-    var replace by remember { mutableStateOf(false) }
+    var replace by remember { mutableStateOf(true) }
     var withoutSound by remember { mutableStateOf(false) }
     var eachBlock by remember { mutableStateOf(false) }
     val kept = editor.cut.segments.count { !it.removed }
     val src = editor.sources[0].file
     val ext = saveExtension(editor)
     var name by remember { mutableStateOf<String?>(null) }
+    val replacing = replace && !eachBlock && !editor.isCopy
     LaunchedEffect(src, ext) {
         name = withContext(Dispatchers.IO) { SaveNames.cutName(src.name, ext) { File(editor.saveDir, it).exists() } }
     }
     val result = editor.resultDurationUs()
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock, withoutSound && editor.hasSound) }, enabled = result > 0) { Text("Save") } },
+        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock, withoutSound && editor.hasSound) }, enabled = result > 0) { Text(if (replacing) "Save" else "Save as") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         title = { Text("Save cut") },
         text = {
             Column {
                 Text(
-                    if (eachBlock) "$kept files: ${SaveNames.baseOf(src.name)}.cut-${"1".padStart(maxOf(2, kept.toString().length), '0')}.$ext, …" else name ?: "…",
+                    if (eachBlock) "$kept files: ${SaveNames.baseOf(src.name)}.cut-${"1".padStart(maxOf(2, kept.toString().length), '0')}.$ext, …" else if (replacing) "${src.nameWithoutExtension}.$ext" else name ?: "…",
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
