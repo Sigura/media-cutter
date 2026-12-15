@@ -141,7 +141,12 @@ fun GroupSettings(settings: CutSettings, onChange: ((CutSettings) -> CutSettings
     StepSlider("Longest group", settings.limitSec, SceneParams.LONGEST) { v -> onChange { it.copy(limitSec = v) } }
     Text("Longer groups are divided into equal parts", fontSize = 12.sp, color = HINT)
     StepSlider("Shortest group", settings.minSec, SceneParams.SHORTEST) { v -> onChange { it.copy(minSec = v) } }
-    Text("Shorter groups join a neighbour", fontSize = 12.sp, color = HINT)
+    val clash = settings.limitSec > 0 && settings.minSec > 0 && settings.minSec * 2 > settings.limitSec
+    Text(
+        // Joined groups longer than Longest are divided again, into parts that can be shorter than Shortest.
+        if (clash) "Shortest is more than half of Longest: divided groups can still come out shorter" else "Shorter groups join a neighbour",
+        fontSize = 12.sp, color = if (clash) Color(0xFFFFCC80) else HINT,
+    )
 }
 
 /** A slider over fixed positions in seconds; the first, 0, is *Off*. */
