@@ -11,11 +11,12 @@ data class SceneGroup(val first: Int, val last: Int, val label: GroupLabel, val 
 /**
  * Settings of the detector. [sensitivity] 0..1 (0.5 = the rules as written) scales the hard-cut
  * thresholds between ×2 (fewer cuts) and ×0.5 (more). [limitSec] ≤ 0 turns the longest-group
- * division off.
+ * division off, [minSec] ≤ 0 the shortest-group merge.
  */
 data class SceneParams(
     val sensitivity: Float = 0.5f,
     val limitSec: Double = 5.0,
+    val minSec: Double = 0.0,
 ) {
     val factor: Float get() = 2.0.pow(((0.5f - sensitivity.coerceIn(0f, 1f)) * 2).toDouble()).toFloat()
 
@@ -34,7 +35,9 @@ data class SceneParams(
  * 3. a frame with `mean < 12` or `> 245` is a boundary on both sides; runs of them are *blank* groups;
  * 4. a group whose median `diff` is under 0.4 is *static*;
  * 5. a group longer than the limit is divided into `ceil(length / limit)` equal parts (soft
- *    boundaries); *static* and *blank* groups stay whole, so a long still is one tile.
+ *    boundaries); *static* and *blank* groups stay whole, so a long still is one tile;
+ * 6. before rule 5, a group shorter than the shortest length joins the neighbour across the weaker
+ *    boundary (lower `diff`), shortest first; *blank* groups neither join nor take others in.
  */
 object Scenes {
     const val HARD_MIN = 12f
@@ -84,14 +87,48 @@ object Scenes {
             for (j in maxOf(0, i - half)..minOf(n - 2, i + half)) if (j != i && !diff[j].isNaN()) window[w++] = diff[j]
             if (d > ratio * max(median(window, w), 1f)) starts[i + 1] = BoundaryKind.HARD
         }
-        val groups = ArrayList<SceneGroup>()
+        val raw = ArrayList<SceneGroup>()
         var first = 0
         for (i in 1..n) {
             if (i < n && starts[i] == null) continue
-            groups.addAll(divide(first, i - 1, starts[first]!!, label(diff, blank, first, i - 1), params, spanUs))
+            raw.add(SceneGroup(first, i - 1, label(diff, blank, first, i - 1), starts[first]!!))
             first = i
         }
-        return groups
+        val merged = mergeShort(raw, diff, blank, params, spanUs)
+        return merged.flatMap { divide(it.first, it.last, it.kind, it.label, params, spanUs) }
+    }
+
+    /** Rule 6. */
+    private fun mergeShort(
+        groups: MutableList<SceneGroup>, diff: FloatArray, blank: BooleanArray, params: SceneParams, spanUs: (Int, Int) -> Long,
+    ): List<SceneGroup> {
+        val minUs = (params.minSec * 1_000_000).toLong()
+        if (minUs <= 0) return groups
+        fun boundary(i: Int) = diff[groups[i].first - 1].let { if (it.isNaN()) Float.MAX_VALUE else it }
+        while (true) {
+            var pick = -1
+            var pickSpan = Long.MAX_VALUE
+            for (i in groups.indices) {
+                val g = groups[i]
+                if (g.label == GroupLabel.BLANK) continue
+                val canLeft = i > 0 && groups[i - 1].label != GroupLabel.BLANK
+                val canRight = i < groups.size - 1 && groups[i + 1].label != GroupLabel.BLANK
+                val span = spanUs(g.first, g.last)
+                if (span < minUs && (canLeft || canRight) && span < pickSpan) {
+                    pick = i
+                    pickSpan = span
+                }
+            }
+            if (pick < 0) return groups
+            val canLeft = pick > 0 && groups[pick - 1].label != GroupLabel.BLANK
+            val canRight = pick < groups.size - 1 && groups[pick + 1].label != GroupLabel.BLANK
+            val left = if (canLeft && canRight) boundary(pick) <= boundary(pick + 1) else canLeft
+            val a = if (left) pick - 1 else pick
+            val f = groups[a].first
+            val l = groups[a + 1].last
+            groups[a] = SceneGroup(f, l, label(diff, blank, f, l), groups[a].kind)
+            groups.removeAt(a + 1)
+        }
     }
 
     private fun label(diff: FloatArray, blank: BooleanArray, first: Int, last: Int): GroupLabel {

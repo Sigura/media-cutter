@@ -16,6 +16,22 @@ class ScenesTest {
     private val noLimit = SceneParams(limitSec = 0.0)
 
     @Test
+    fun shortGroupsJoinAcrossTheWeakerBoundary() {
+        // 24 fps: cuts after 47, 53 and 59 leave 6-frame (0.25 s) groups 48..53 and 54..59.
+        val (d, m) = flat(120)
+        d[47] = 60f
+        d[53] = 30f
+        d[59] = 40f
+        assertEquals(4, Scenes.detect(table(24.0, d, m), noLimit).size)
+        val g = Scenes.detect(table(24.0, d, m), noLimit.copy(minSec = 0.4))
+        // 48..53 joins 54..59 (30 < 60); the 12-frame result, 0.5 s, is long enough.
+        assertEquals(listOf(0 to 47, 48 to 59, 60 to 119), g.map { it.first to it.last })
+        assertEquals(BoundaryKind.HARD, g[1].kind)
+        // Longer than every group: one group.
+        assertEquals(1, Scenes.detect(table(24.0, d, m), noLimit.copy(minSec = 10.0)).size)
+    }
+
+    @Test
     fun hardCut() {
         val (d, m) = flat(100)
         d[49] = 40f // between frames 49 and 50
