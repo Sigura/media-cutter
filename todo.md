@@ -39,7 +39,7 @@ Steps 1–6 and the layouts of step 7 are done and committed on `claude/media-cu
 Left:
 
 1. A first run on a device, with the checks below and those of §14.
-2. Open the PR to `master`.
+2. ~~Open the PR to `master`~~: PR #1 was merged as `c83e929`; the later work is in §14.2.
 
 **verify** on a device:
 
@@ -56,6 +56,13 @@ Left:
 - Home: a cut closed with Back shows at once under *Cuts in progress*; long press removes it, *Undo* brings it back.
 - A save to a folder that can't be written to (SD card, another app's folder) names the folder in its message.
 - Tabletop layout on a foldable: the preview ends at the hinge, the layout follows the fold opening and closing.
+- *No quality loss* on a video without B-frames: whether Media3 stops a copied stream exactly at the clip's last frame.
+- Settings screen: D-pad focus on Android TV, focus back in the editor when it closes; a change made from the editor regroups the open cut.
+- Long press near a boundary on the timeline grabs it (haptic), and a drag then moves it; a long press away from any boundary does nothing.
+- *Duplicate block*: stepping, *Split*, *Remove before / after* and *Play* in the second copy act on it, not on the first.
+- *Smooth seams* output in GIF, WebP and APNG: the jump into a copy meets in the middle, the file plays in a browser.
+- *Smooth seams* in a video saved *Exact*: the difference is not upside down or mirrored (the shader flips the bitmap rows), it lines up on a rotated phone video (the retriever's picture is assumed rotated for display and is turned back), and the faded frames are the ones next to the seam (frames matched by time from each clip's first frame).
+- *Dataset clips* on a real file: the windows' frame counts after the script resamples to 24 fps, and the static ones removed.
 
 ## 14. Fixes from the code review (2026-12-14)
 
@@ -121,3 +128,20 @@ Section 3 (all need a device; the code that was asked for regardless is done):
 Section 4: *static* and *blank* groups stay whole; `ACTION_EDIT` returns the saved URIs; every icon button already had a content description (no change).
 
 Still open from the earlier review, not asked for: scenes picks stored as block numbers shift on regroup; frame step buttons aren't keyboard-focusable.
+
+### 14.2 Status (2026-12-15, PR #2)
+
+Since PR #1, one commit each; `tools/pure-tests.sh` (96 tests), `tools/typecheck/run.sh` (0 errors) and the Gradle build pass after each. None of it has run on a device (checks in §13.3).
+
+| Item | Result |
+| --- | --- |
+| *No quality loss* cuts move inward | Done (`ExportPlan.clips`, `FrameTable.reordered`, cache `MCF3`). Open: the device check in §13.3 |
+| Scenes rule 6, *Shortest group* | Done (`SceneParams.minSec`) |
+| *Shortest group* setting; both lengths as sliders with *Off* | Done |
+| Settings screen from home and the editor's ⋮ | Done |
+| *Auto* for Longest and Shortest group | Done (`Scenes.auto`: 2 × median shot length in 2–30 s, at most 200 blocks; median / 4, off under 0.3 s) |
+| Long press near a timeline boundary grabs it | Done (`TimelineLayout.boundaryNear`) |
+| *Duplicate block* | Done (`Cut.duplicate`, `Cut.indexOf(p, hint)`, `Cut.keys`) |
+| *Smooth seams* of duplicated blocks | Done for GIF, WebP and APNG (`Seams`, `FadedCanvases`) and for *Exact* video saves (`SeamEffect`, a GL effect per clip). Not done: the best-cut search (±4 frames), the cross-fade for far-apart ends, HDR output |
+| *Dataset clips* | Done (`DatasetClips`): windows of 121 frames at 24 fps by time, static ones and leftovers removed, at most 3 per file |
+

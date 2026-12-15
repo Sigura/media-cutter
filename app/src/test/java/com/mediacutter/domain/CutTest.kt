@@ -158,4 +158,75 @@ class CutTest {
         assertEquals(0, c.keptFrom(0))
         assertEquals(-1, c.toggle(3).keptFrom(1))
     }
+
+    @Test
+    fun duplicateAndTellTheCopiesApart() {
+        val c = Cut.whole(0, 100).split(FramePos(0, 40)).duplicate(0)
+        assertEquals(listOf(0 to 39, 0 to 39, 40 to 99), c.segments.map { it.first to it.last })
+        assertEquals(BoundaryKind.USER, c[1].boundary)
+        assertEquals(listOf("0:0:1", "0:0:2", "0:40:1"), c.keys())
+        val p = FramePos(0, 10)
+        assertEquals(0, c.indexOf(p))
+        assertEquals(1, c.indexOf(p, 1))
+        assertEquals(1, c.indexOf(p, 2)) // the nearest copy
+        assertEquals(-1, c.indexOf(FramePos(0, 100), 1))
+        val three = Cut.whole(0, 100).split(FramePos(0, 40)).duplicate(1, 3)
+        assertEquals(listOf(0 to 39, 40 to 99, 40 to 99, 40 to 99, 40 to 99), three.segments.map { it.first to it.last })
+        assertEquals(listOf("0:0:1", "0:40:1", "0:40:2", "0:40:3", "0:40:4"), three.keys())
+        assertSame(c, c.duplicate(0, 0))
+        // Splitting the second copy leaves the first whole.
+        val s = c.split(p, 1)
+        assertEquals(listOf(0 to 39, 0 to 9, 10 to 39, 40 to 99), s.segments.map { it.first to it.last })
+        // Remove before / after act on the copy given.
+        assertEquals(listOf(true, true, false, false), c.removeBefore(p, 1).segments.map { it.removed })
+        assertEquals(listOf(false, false, true, true), c.removeAfter(p, 1).segments.map { it.removed })
+        // The copy saves as its own clip; the block after it goes on from it in the file and joins it.
+        assertEquals(2, ExportPlan.clips(c, { FrameTable(LongArray(100) { it * 40_000L }, BooleanArray(100) { true }, 4_000_000) }, false).size)
+    }
+
+    @Test
+    fun splitEqualParts() {
+        val c = Cut.whole(0, 100).toggle(0).splitEqual(0, 3)
+        assertEquals(listOf(Triple(0, 32, true), Triple(33, 65, true), Triple(66, 99, true)), ranges(c))
+        assertEquals(listOf(BoundaryKind.START, BoundaryKind.USER, BoundaryKind.USER), c.segments.map { it.boundary })
+        assertSame(c, c.splitEqual(0, 1))
+        assertEquals(listOf(Triple(0, 32, true), Triple(33, 48, true), Triple(49, 65, true), Triple(66, 99, true)), ranges(c.splitEqual(1, 2)))
+    }
+
+    @Test
+    fun splitEqualSnapsAndDropsDuplicates() {
+        val c = Cut.whole(0, 100)
+        // Keyframes every 40 frames: 25 snaps to the start and is dropped, 50 and 75 both snap to 40.
+        val k = c.splitEqual(0, 4) { it / 40 * 40 }
+        assertEquals(listOf(Triple(0, 39, false), Triple(40, 99, false)), ranges(k))
+        assertSame(c, c.splitEqual(0, 4) { 0 })
+        assertEquals(3, Cut.whole(0, 3).splitEqual(0, 10).size)
+    }
+
+    @Test
+    fun mergeUnitesRunsOfPickedNeighbours() {
+        val c = Cut.whole(0, 100).split(p(30)).split(p(60)).split(p(80))
+        assertEquals(listOf(Triple(0, 59, false), Triple(60, 79, false), Triple(80, 99, false)), ranges(c.merge(setOf(0, 1))))
+        assertEquals(listOf(Triple(0, 29, false), Triple(30, 99, false)), ranges(c.merge(setOf(1, 2, 3))))
+        assertEquals(listOf(Triple(0, 99, false)), ranges(c.merge(setOf(0, 1, 2, 3))))
+        assertSame(c, c.merge(setOf(0, 2)))
+        // A moved block doesn't go on in the source, so it stays apart.
+        val m = c.move(3, 1)
+        assertSame(m, m.merge(setOf(0, 1)))
+        assertEquals(listOf(Triple(0, 29, false), Triple(80, 99, false), Triple(30, 79, false)), ranges(m.merge(setOf(2, 3))))
+    }
+
+    @Test
+    fun refitMovesCopiesAndNeighbours() {
+        // [0..29][30..59][30..59 copy][60..99]: the block goes on from the first, its copy into the last.
+        val c = Cut.whole(0, 100).split(p(30)).split(p(60)).duplicate(1)
+        assertEquals(1 to 98, c.refitBounds(1))
+        val r = c.refit(1, 33, 55)
+        assertEquals(listOf(Triple(0, 32, false), Triple(33, 55, false), Triple(33, 55, false), Triple(56, 99, false)), ranges(r))
+        assertEquals(listOf(BoundaryKind.START, BoundaryKind.USER, BoundaryKind.USER, BoundaryKind.USER), r.segments.map { it.boundary })
+        assertSame(c, c.refit(1, 0, 55))
+        assertSame(c, c.refit(1, 30, 59))
+        // Without neighbours going on, the block just takes other frames of its source.
+        assertEquals(listOf(Triple(10, 90, false)), ranges(Cut.whole(0, 100).refit(0, 10, 90)))
+    }
 }

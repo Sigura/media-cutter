@@ -3,6 +3,7 @@ package com.mediacutter.data.anim
 import com.mediacutter.domain.AnimFrameRules
 import com.mediacutter.domain.AnimOut
 import com.mediacutter.domain.AnimPlan
+import com.mediacutter.domain.Fade
 import com.mediacutter.domain.FramePos
 import java.io.OutputStream
 
@@ -18,9 +19,9 @@ class GifInput(val src: ByteSource, val index: GifIndexInfo) : AnimFrameRules {
  * composed and written as full frames with their own colour table. Pure Kotlin.
  */
 object GifWriter {
-    fun plan(inputs: List<GifInput>, frames: List<FramePos>): List<AnimOut> =
+    fun plan(inputs: List<GifInput>, frames: List<FramePos>, fades: Map<Int, Fade> = emptyMap()): List<AnimOut> =
         // A frame of another file without its own table would take this file's global one.
-        AnimPlan.plan(frames, { inputs[it] }) { _, s, f -> s != 0 && !inputs[s].index.frames[f].localTable }
+        AnimPlan.plan(frames, { inputs[it] }, fades) { _, s, f -> s != 0 && !inputs[s].index.frames[f].localTable }
 
     fun write(inputs: List<GifInput>, plan: List<AnimOut>, canvases: CanvasSource, out: OutputStream, progress: WriteProgress) {
         val first = inputs[0]
@@ -41,8 +42,8 @@ object GifWriter {
                 pending = Pending(o, input, null, disposal = -1)
                 continue
             }
-            val before = pending?.takeIf { it.canvas == null }?.let { canvases.canvas(it.out.source, it.out.frame).copyOf() }
-            val canvas = canvases.canvas(o.source, o.frame).copyOf()
+            val before = pending?.takeIf { it.canvas == null }?.let { canvases.canvas(it.out).copyOf() }
+            val canvas = canvases.canvas(o).copyOf()
             val p = pending
             if (p != null && canvas.any { it ushr 24 < 128 }) {
                 pending = Pending(p.out, p.input, p.canvas ?: before, disposal = 2)

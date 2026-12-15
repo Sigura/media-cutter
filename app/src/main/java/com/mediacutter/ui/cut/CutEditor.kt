@@ -18,12 +18,14 @@ import com.mediacutter.data.meta.MetaStore
 import com.mediacutter.data.save.SaveRequest
 import com.mediacutter.domain.BoundaryKind
 import com.mediacutter.domain.Cut
+import com.mediacutter.domain.DatasetClips
 import com.mediacutter.domain.CutCodec
 import com.mediacutter.domain.EditHistory
 import com.mediacutter.domain.ExportPlan
 import com.mediacutter.domain.FramePos
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.GroupLabel
+import com.mediacutter.domain.LoopFit
 import com.mediacutter.domain.SceneGroup
 import com.mediacutter.domain.SceneParams
 import com.mediacutter.domain.Scenes
@@ -36,6 +38,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+
+/** *Best loop* searching ([running]) or its outcome, for the screen's dialog. */
+data class LoopFitState(val running: Boolean, val text: String)
+
+/** *Best loop* looks this far from each border; in *No quality loss*, at this many keyframes per border. */
+private const val LOOP_REACH_US = 1_000_000L
+private const val LOOP_MAX_FRAMES = 60
+private const val LOOP_KEYFRAMES = 5
 
 /** Analysis of one source: how far it got, and whether it waits for *Find scenes*. */
 data class AnalysisState(val running: Boolean = false, val waiting: Boolean = false, val failed: String? = null)
@@ -84,9 +94,13 @@ class CutEditor(
     var current by mutableStateOf(FramePos(0, 0))
         private set
 
+    /** The block [current] was last placed in: which copy, when a block is duplicated. */
+    private var currentHint by mutableStateOf(-1)
+
     /** A frame inside the selected block, so the selection survives splits and merges; null = none. */
     var selectedAt by mutableStateOf<FramePos?>(null)
         private set
+    private var selectedHint by mutableStateOf(-1)
     var markIn by mutableStateOf<FramePos?>(null)
         private set
     var markOut by mutableStateOf<FramePos?>(null)
@@ -101,8 +115,8 @@ class CutEditor(
     /** *No quality loss* edits a video only at keyframes (todo §13.1). */
     val keyframeMode: Boolean get() = isVideo && settings.saveMode == SaveMode.KEYFRAMES
 
-    val selected: Int get() = selectedAt?.let { cut.indexOf(it) } ?: -1
-    val currentIndex: Int get() = cut.indexOf(current).coerceAtLeast(0)
+    val selected: Int get() = selectedAt?.let { cut.indexOf(it, selectedHint) } ?: -1
+    val currentIndex: Int get() = cut.indexOf(current, currentHint).coerceAtLeast(0)
 
     fun table(source: Int): FrameTable = tables[source]
 
@@ -124,13 +138,13 @@ class CutEditor(
 
     private fun snap(p: FramePos): FramePos = if (keyframeMode) FramePos(p.source, table(p.source).nearestKeyframe(p.frame)) else p
 
-    fun split() = apply(cut.split(snap(current)))
+    fun split() = apply(cut.split(snap(current), currentIndex))
 
     /** *Remove* / *Restore*: the selected block, or the one under the playhead. */
     fun toggleSelected() {
         val i = selected.takeIf { it >= 0 } ?: currentIndex
         apply(cut.toggle(i))
-        selectedAt = cut[i.coerceAtMost(cut.size - 1)].let { FramePos(it.source, it.first) }
+        select(i.coerceAtMost(cut.size - 1))
     }
 
     fun toggle(i: Int) {
@@ -140,8 +154,8 @@ class CutEditor(
 
     fun setRemoved(indices: Collection<Int>, removed: Boolean) = apply(cut.setRemoved(indices, removed))
 
-    fun removeBefore() = apply(cut.removeBefore(snap(current)))
-    fun removeAfter() = apply(cut.removeAfter(current))
+    fun removeBefore() = apply(cut.removeBefore(snap(current), currentIndex))
+    fun removeAfter() = apply(cut.removeAfter(current, currentIndex))
 
     fun mark(isIn: Boolean) {
         if (isIn) markIn = current else markOut = current
@@ -152,8 +166,10 @@ class CutEditor(
         val a = markIn ?: return false
         val b = markOut ?: return false
         if (a.source != b.source) return false
-        val from = snap(a).frame
-        val to = if (keyframeMode) snap(FramePos(b.source, b.frame + 1)).frame - 1 else b.frame
+        val t = table(a.source)
+        // No quality loss widens the range to where the copied streams can cut, as the save will.
+        val from = if (keyframeMode && t.reordered) t.keyframeAtOrBefore(a.frame) else a.frame
+        val to = if (keyframeMode) t.keyframeAtOrAfter(b.frame + 1) - 1 else b.frame
         if (to < from) return false
         apply(cut.removeRange(a.source, from, to))
         markIn = null
@@ -168,6 +184,21 @@ class CutEditor(
 
     fun removeAll(label: GroupLabel) = apply(cut.removeAll(label))
 
+    /** Splits each of the blocks [indices] into [n] equal parts, at keyframes in *No quality loss*; one undo step. */
+    fun splitEqual(indices: Collection<Int>, n: Int) {
+        var c = cut
+        // From the last, so a split doesn't shift the indices still to come.
+        for (i in indices.sortedDescending()) {
+            if (i !in c.segments.indices) continue
+            val t = table(c[i].source)
+            c = c.splitEqual(i, n) { if (keyframeMode) t.nearestKeyframe(it) else it }
+        }
+        apply(c)
+    }
+
+    /** Unites the runs of neighbouring blocks among [indices] that go on in the same file. */
+    fun merge(indices: Collection<Int>) = apply(cut.merge(indices))
+
     /** Drags the edge before block [i] to [frame]; one undo step per drag ([dragId]). */
     fun moveBoundary(i: Int, frame: Int, dragId: Int) {
         val f = if (keyframeMode) table(cut[i].source).nearestKeyframe(frame) else frame
@@ -179,9 +210,107 @@ class CutEditor(
     /** Moves the selected block (or the one under the playhead) [by] places; the selection follows it. */
     fun moveSelected(by: Int) {
         val i = selected.takeIf { it >= 0 } ?: currentIndex
-        val s = cut[i]
         move(i, i + by)
-        selectedAt = FramePos(s.source, s.first)
+        select((i + by).coerceIn(0, cut.size - 1))
+    }
+
+    /** Puts [times] copies of the selected block (or the one under the playhead) right after it and selects the last. */
+    fun duplicateSelected(times: Int = 1) {
+        val i = selected.takeIf { it >= 0 } ?: currentIndex
+        apply(cut.duplicate(i, times))
+        select(i + times)
+    }
+
+    /** *Duplicate…* asks how many copies; the screen shows the dialog while this is set. */
+    var duplicating by mutableStateOf(false)
+
+    /** *Best loop*: searching or its outcome; null when the dialog is closed. */
+    var loopFit by mutableStateOf<LoopFitState?>(null)
+        private set
+    private var loopFitJob: Job? = null
+
+    /**
+     * *Best loop* for the selected block (or the one under the playhead): moves its borders, and its
+     * copies', within about a second to where the jump from its end back to its start is smallest
+     * In *No quality loss* both borders stay on keyframes.
+     */
+    fun bestLoop() {
+        val i = selected.takeIf { it >= 0 } ?: currentIndex
+        val before = cut
+        val s = before[i]
+        val src = sources[s.source]
+        val t = table(s.source)
+        val (lo, hiBound) = before.refitBounds(i)
+        val hi = minOf(hiBound, t.count - 1)
+        val kf = keyframeMode
+        val firsts: List<Int>
+        val lasts: List<Int>
+        if (kf) {
+            firsts = (lo..hi).filter { t.keyframes[it] }.sortedBy { kotlin.math.abs(it - s.first) }.take(LOOP_KEYFRAMES)
+            lasts = (lo..hi).filter { it == t.count - 1 || t.keyframes[it + 1] }.sortedBy { kotlin.math.abs(it - s.last) }.take(LOOP_KEYFRAMES)
+        } else {
+            val reach = (t.count * LOOP_REACH_US.toDouble() / t.endUs.coerceAtLeast(1)).toInt().coerceIn(2, LOOP_MAX_FRAMES)
+            firsts = (s.first - reach..s.first + reach).filter { it in lo..hi }
+            lasts = (s.last - reach..s.last + reach).filter { it in lo..hi }
+        }
+        loopFitJob?.cancel()
+        if (firsts.isEmpty() || lasts.isEmpty()) {
+            loopFit = LoopFitState(false, "No borders nearby can move.")
+            return
+        }
+        val minFrames = (s.frames / 2).coerceAtLeast(1)
+        val r = LoopFit.REACH
+        // Frames around the candidate starts, and around the frames after the candidate ends.
+        val spans = listOf(firsts.min() - r..firsts.max() + r, lasts.min() + 1 - r..lasts.max() + 1 + r)
+            .map { it.first.coerceAtLeast(0)..it.last.coerceAtMost(t.count - 1) }
+            .sortedBy { it.first }
+            .fold(listOf<IntRange>()) { acc, x ->
+                val p = acc.lastOrNull()
+                if (p != null && x.first <= p.last + 1) acc.dropLast(1) + listOf(p.first..maxOf(p.last, x.last)) else acc + listOf(x)
+            }
+        loopFit = LoopFitState(true, "Finding the best loop…")
+        loopFitJob = scope.launch {
+            val job = coroutineContext[Job]
+            // A search cancelled by a newer one leaves the dialog to it.
+            fun show(state: LoopFitState?) {
+                if (loopFitJob === job) loopFit = state
+            }
+            try {
+                val fit = withContext(Dispatchers.Default) {
+                    val greys = HashMap<Int, ByteArray>()
+                    for (span in spans) {
+                        Sources.greys(src, t, span.first, span.last + 1, isCancelled = { job?.isActive != true }) { f, g -> greys[f] = g.copyOf() }
+                    }
+                    LoopFit.best(s.first, s.last, firsts, lasts, minFrames) { greys[it] }
+                }
+                show(LoopFitState(false, loopFitText(before, i, s, fit)))
+            } catch (e: InterruptedException) {
+                show(null)
+            } catch (e: IOException) {
+                Log.w(TAG, "Best loop of ${src.path} stopped", e)
+                show(LoopFitState(false, "Can't decode the frames: ${e.message}"))
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Best loop of ${src.path} stopped", e)
+                show(LoopFitState(false, "The decoder stopped: ${e.message}"))
+            }
+        }
+    }
+
+    private fun loopFitText(before: Cut, i: Int, s: Segment, fit: LoopFit.Fit?): String {
+        if (cut !== before) return "The cut changed while searching; try again."
+        if (fit == null) return "No borders nearby leave the block at least half its length."
+        val diff = "Seam difference ${"%.1f".format(fit.was)} → ${"%.1f".format(fit.cost)} (mean grey, 0–255)."
+        if (fit.first == s.first && fit.last == s.last) return "The borders already loop best. $diff"
+        apply(cut.refit(i, fit.first, fit.last))
+        select(i)
+        fun moved(d: Int) = if (d == 0) "stays" else "moves ${if (d > 0) "+" else "−"}${kotlin.math.abs(d)} frames"
+        return "Start ${moved(fit.first - s.first)}, end ${moved(fit.last - s.last)}. $diff Undo puts them back."
+    }
+
+    fun closeLoopFit() {
+        loopFitJob?.cancel()
+        loopFitJob = null
+        loopFit = null
     }
 
     fun undo() {
@@ -198,11 +327,14 @@ class CutEditor(
 
     fun select(i: Int?) {
         selectedAt = i?.takeIf { it in 0 until cut.size }?.let { FramePos(cut[it].source, cut[it].first) }
+        selectedHint = i ?: -1
     }
 
-    fun seek(p: FramePos) {
+    /** Moves the playhead to [p]; [block] says which copy when the cut holds [p] more than once. */
+    fun seek(p: FramePos, block: Int = -1) {
         val t = tables.getOrNull(p.source) ?: return
         val q = FramePos(p.source, p.frame.coerceIn(0, t.count - 1))
+        if (block >= 0) currentHint = block
         if (q != current) {
             current = q
             scheduleDraft()
@@ -225,7 +357,7 @@ class CutEditor(
                     i++
                 }
                 else -> {
-                    seek(FramePos(s.source, f.coerceIn(s.first, s.last)))
+                    seek(FramePos(s.source, f.coerceIn(s.first, s.last)), i)
                     return
                 }
             }
@@ -240,16 +372,16 @@ class CutEditor(
         val i = currentIndex
         val s = cut[i]
         val target = when {
-            forward -> if (i + 1 < cut.size) cut[i + 1] else null
-            current.frame > s.first -> s
-            i > 0 -> cut[i - 1]
-            else -> null
-        } ?: return
-        seek(FramePos(target.source, target.first))
+            forward -> if (i + 1 < cut.size) i + 1 else -1
+            current.frame > s.first -> i
+            else -> i - 1
+        }
+        if (target < 0) return
+        seek(FramePos(cut[target].source, cut[target].first), target)
     }
 
-    fun home() = seek(FramePos(cut[0].source, cut[0].first))
-    fun end() = cut[cut.size - 1].let { seek(FramePos(it.source, it.last)) }
+    fun home() = seek(FramePos(cut[0].source, cut[0].first), 0)
+    fun end() = cut[cut.size - 1].let { seek(FramePos(it.source, it.last), cut.size - 1) }
 
     // ------------------------------------------------------------------ lengths
 
@@ -263,9 +395,10 @@ class CutEditor(
     fun segmentDurationUs(s: Segment): Long = table(s.source).spanUs(s.first, s.last)
 
     /** The cut as it is now, for a save that runs on after further edits. */
-    fun saveRequest(replaceOriginal: Boolean, withoutSound: Boolean = false) = SaveRequest(
+    fun saveRequest(replaceOriginal: Boolean, withoutSound: Boolean = false, smoothSeams: Boolean = false) = SaveRequest(
         sources.map { it.file }, tables.toList(), sources.map { (it as? Source.Animated)?.info }, cut, keyframeMode,
         replaceOriginal && !isCopy, saveDir, videoBitrate = videoBitrate(), hasSound = hasSound, withoutSound = withoutSound,
+        smoothSeams = smoothSeams,
     )
 
     /** A video source with a sound track. */
@@ -279,16 +412,56 @@ class CutEditor(
 
     // ------------------------------------------------------------------ scenes
 
-    fun params() = SceneParams(settings.sensitivity, settings.limitSec)
+    fun params() = SceneParams(settings.sensitivity, settings.limitSec, settings.minSec)
 
     fun updateSettings(f: (CutSettings) -> CutSettings) {
         val old = settings
         settings = f(settings)
         onSettings(f)
-        if (old.sensitivity != settings.sensitivity || old.limitSec != settings.limitSec) {
+        if (old.sensitivity != settings.sensitivity || old.limitSec != settings.limitSec || old.minSec != settings.minSec) {
             for (s in sources.indices) regroup(s)
         }
         if (old.saveMode != settings.saveMode || old.quality != settings.quality) version++
+    }
+
+    /** *Auto* needs the analysis of at least part of a source. */
+    val canAuto: Boolean get() = tables.any { it.analysed > 0 }
+
+    /** Sets Longest and Shortest group from the open files' hard-cut groups ([Scenes.auto]); how many there were, or -1 for no analysis. */
+    fun autoGroups(): Int {
+        val off = SceneParams(settings.sensitivity, limitSec = 0.0, minSec = 0.0)
+        val shots = ArrayList<Double>()
+        var totalUs = 0L
+        for (t in tables) {
+            if (t.analysed == 0) continue
+            totalUs += t.timeUs(t.analysed) - t.timeUs(0)
+            for (g in Scenes.detect(t, off)) if (g.label == GroupLabel.NONE) shots.add(t.spanUs(g.first, g.last) / 1e6)
+        }
+        if (totalUs <= 0) return -1
+        val (longest, shortest) = Scenes.auto(shots, totalUs / 1e6)
+        updateSettings { it.copy(limitSec = longest, minSec = shortest) }
+        return shots.size
+    }
+
+    /** The cut [datasetClips] made, until it is edited. */
+    private var datasetCut by mutableStateOf<Cut?>(null)
+    val isDatasetCut: Boolean get() = datasetCut != null && datasetCut === cut
+
+    /** *Dataset clips* needs every file analysed to the end. */
+    val canDatasetClips: Boolean get() = tables.all { it.complete }
+
+    /**
+     * Replaces the cut with the dataset windows of every file ([DatasetClips]). Applying again
+     * soon after (new frames or count per file) stays one undo step.
+     */
+    fun datasetClips() {
+        if (!canDatasetClips) return
+        val off = SceneParams(settings.sensitivity, limitSec = 0.0, minSec = 0.0)
+        val windowUs = DatasetClips.windowUs(settings.clipFrames)
+        val windows = tables.map { t -> DatasetClips.windows(t.diff, Scenes.detect(t, off), windowUs, settings.clipsPerFile, t::timeUs) }
+        apply(DatasetClips.cut(tables.map { it.count }, windows), group = "dataset")
+        datasetCut = cut
+        select(null)
     }
 
     private fun regroup(source: Int) {

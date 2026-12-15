@@ -37,6 +37,9 @@ sealed interface Screen {
 class AppState(private val app: MediaCutterApp) {
     var screen by mutableStateOf<Screen>(Screen.Home)
         private set
+
+    /** The settings screen, over home or the editor. */
+    var settingsOpen by mutableStateOf(false)
     var drafts by mutableStateOf<List<Drafts.Draft>>(emptyList())
         private set
     private var openJob: Job? = null

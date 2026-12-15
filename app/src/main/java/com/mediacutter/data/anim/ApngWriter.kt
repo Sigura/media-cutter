@@ -3,6 +3,7 @@ package com.mediacutter.data.anim
 import com.mediacutter.domain.AnimFrameRules
 import com.mediacutter.domain.AnimOut
 import com.mediacutter.domain.AnimPlan
+import com.mediacutter.domain.Fade
 import com.mediacutter.domain.FramePos
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -21,11 +22,11 @@ class ApngInput(val src: ByteSource, val info: ApngInfo) : AnimFrameRules {
  * data is the `IDAT`. Composed frames are encoded in the source's colour type. Pure Kotlin.
  */
 object ApngWriter {
-    fun plan(inputs: List<ApngInput>, frames: List<FramePos>): List<AnimOut> {
+    fun plan(inputs: List<ApngInput>, frames: List<FramePos>, fades: Map<Int, Fade> = emptyMap()): List<AnimOut> {
         val w = inputs[0].info.width
         val h = inputs[0].info.height
         // The default image (the first frame) has to be the size of the canvas.
-        return AnimPlan.plan(frames, { inputs[it] }) { k, s, f -> k == 0 && !inputs[s].info.frames[f].covers(w, h) }
+        return AnimPlan.plan(frames, { inputs[it] }, fades) { k, s, f -> k == 0 && !inputs[s].info.frames[f].covers(w, h) }
     }
 
     fun write(inputs: List<ApngInput>, plan: List<AnimOut>, canvases: CanvasSource, out: OutputStream, progress: WriteProgress) {
@@ -56,7 +57,7 @@ object ApngWriter {
                 control.put32(8, info.height)
                 control[24] = 0
                 control[25] = 0
-                payloads = listOf(encoder.encode(canvases.canvas(o.source, o.frame), info.width, info.height))
+                payloads = listOf(encoder.encode(canvases.canvas(o), info.width, info.height))
             } else {
                 payloads = f.data.map { d ->
                     val b = input.src.bytes(d.offset, d.length)

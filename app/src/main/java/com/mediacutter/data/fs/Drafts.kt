@@ -55,10 +55,15 @@ class Drafts(private val dir: File) {
         if (get(k) != null) fileFor(k).delete()
     }
 
-    /** Every draft, newest first, for the home screen. */
+    /**
+     * The newest draft of each file, newest first, for the home screen. A file saved over again
+     * (same path, new size or mtime) leaves the draft of its old version behind; opening the path
+     * never uses that one.
+     */
     fun all(): List<Draft> = (dir.listFiles { f -> f.name.endsWith(".json") } ?: emptyArray())
         .mapNotNull { read(it) }
         .sortedByDescending { it.time }
+        .distinctBy { it.sources[0].path }
 
     private fun read(f: File): Draft? = try {
         if (!f.isFile) {

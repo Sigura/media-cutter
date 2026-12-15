@@ -48,7 +48,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -86,11 +85,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.mediacutter.data.CutSettings
 import com.mediacutter.data.SaveMode
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.domain.GroupLabel
 import com.mediacutter.domain.Ruler
-import com.mediacutter.domain.SceneParams
+import com.mediacutter.domain.DatasetClips
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -103,6 +103,7 @@ class CutActions(
     val back: () -> Unit,
     val save: () -> Unit,
     val append: () -> Unit,
+    val settings: () -> Unit,
     val desktop: Boolean,
     /** Android TV: the remote reaches ⋮ with a long press on the centre key or the menu key. */
     val tv: Boolean,
@@ -122,7 +123,11 @@ private class KeyHold {
  * The keys act while the screen itself has focus; `Tab` moves into the buttons, `Esc` comes back.
  */
 @Composable
-fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: android.graphics.Rect? = null) {
+fun CutScreen(
+    editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: android.graphics.Rect? = null,
+    /** A screen over the editor (Settings) has the keys; the editor takes them back when it closes. */
+    covered: Boolean = false,
+) {
     val zoom = remember { TimelineZoom() }
     val focus = remember { FocusRequester() }
     var scenesOpen by remember { mutableStateOf(false) }
@@ -130,8 +135,8 @@ fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutA
     var rootFocused by remember { mutableStateOf(false) }
     var topInWindow by remember { mutableStateOf(0f) }
     val hold = remember { KeyHold() }
-    // Also when ⋮ closes, so the remote's keys work on the screen again (**verify** on TV).
-    LaunchedEffect(menu) { if (!menu) focus.requestFocus() }
+    // Also when ⋮ or Settings closes, so the remote's keys work on the screen again (**verify** on TV).
+    LaunchedEffect(menu, covered) { if (!menu && !covered) focus.requestFocus() }
     // While not playing, the preview follows the playhead (scrub, steps, jumps).
     LaunchedEffect(editor.current, preview.playing) {
         if (!preview.playing) preview.show(editor.current)
@@ -237,6 +242,7 @@ private fun onKey(
         Key.Delete, Key.Backspace -> true.also { editor.toggleSelected() }
         Key.Z -> if (ctrl) true.also { if (shift) editor.redo() else editor.undo() } else false
         Key.Y -> if (ctrl) true.also { editor.redo() } else false
+        Key.D -> if (ctrl) true.also { editor.duplicateSelected() } else false
         Key.MoveHome -> nav { editor.home() }
         Key.MoveEnd -> nav { editor.end() }
         Key.Menu -> true.also { openMenu() }
@@ -347,7 +353,7 @@ private fun RepeatButton(icon: ImageVector, label: String, onStep: () -> Unit) {
 @Composable
 private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, menu: Boolean, onMenu: (Boolean) -> Unit, onScenes: (() -> Unit)?) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
-    var sensitivity by remember { mutableStateOf(false) }
+    var dataset by remember { mutableStateOf(false) }
     val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
     val removed = editor.cut[i.coerceIn(0, editor.cut.size - 1)].removed
     Row(Modifier.fillMaxWidth().background(Color(0xFF14181D)).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -381,20 +387,16 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
                 item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }()
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }()
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }()
+                item("Duplicate block") { editor.duplicateSelected() }()
+                item("Duplicate…") { editor.duplicating = true }()
+                item("Best loop", editor.loopFit?.running != true) { editor.bestLoop() }()
                 item("Append file…") { actions.append() }()
                 HorizontalDivider()
                 item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
                 item("Remove all blank", editor.cut.segments.any { it.label == GroupLabel.BLANK && !it.removed }) { editor.removeAll(GroupLabel.BLANK) }()
                 item("Find scenes", editor.tables.any { !it.complete } && !editor.analysing) { editor.findScenes() }()
-                item("Sensitivity…") { sensitivity = true }()
-                Text("Longest group", Modifier.padding(start = 16.dp, top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                for (l in SceneParams.LIMITS) {
-                    DropdownMenuItem(
-                        text = { Text(if (l <= 0) "Off" else "${l.toInt()} s") },
-                        leadingIcon = { RadioButton(selected = editor.settings.limitSec == l, onClick = null) },
-                        onClick = { editor.updateSettings { it.copy(limitSec = l) } },
-                    )
-                }
+                if (editor.isVideo) item("Dataset clips…") { dataset = true }()
+                item("Settings…") { actions.settings() }()
                 HorizontalDivider()
                 if (editor.isVideo) {
                     DropdownMenuItem(
@@ -415,7 +417,14 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
             }
         }
     }
-    if (sensitivity) SensitivityDialog(editor) { sensitivity = false }
+    editor.loopFit?.let { LoopFitDialog(it, onClose = editor::closeLoopFit) }
+    if (editor.duplicating) DuplicateDialog(editor) { editor.duplicating = false }
+    if (dataset) {
+        DatasetDialog(editor, onSave = {
+            dataset = false
+            actions.save()
+        }) { dataset = false }
+    }
 }
 
 @Composable
@@ -434,23 +443,117 @@ private fun Action(icon: ImageVector, label: String, enabled: Boolean = true, mo
     }
 }
 
-/** Sensitivity regroups at once from the stored arrays: no new decode (todo §13.1, rule 6). */
+/**
+ * *Dataset clips* (todo §14.2): fixed windows between cuts, static ones and leftovers removed, at
+ * most a few per file; *Save* → *Each kept block as its own file* writes them.
+ */
 @Composable
-private fun SensitivityDialog(editor: CutEditor, onDismiss: () -> Unit) {
+private fun DatasetDialog(editor: CutEditor, onSave: () -> Unit, onDismiss: () -> Unit) {
+    val s = editor.settings
+    val kept = editor.cut.segments.count { !it.removed }
+    // Once applied, a new value applies again at once, so the count below follows it.
+    fun change(f: (CutSettings) -> CutSettings) {
+        val applied = editor.isDatasetCut
+        editor.updateSettings(f)
+        if (applied) editor.datasetClips()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
-        title = { Text("Scene sensitivity") },
+        confirmButton = {
+            // Applied and unchanged since: the next step is saving the clips.
+            if (editor.isDatasetCut && kept > 0) {
+                TextButton(onClick = onSave) { Text("Save clips…") }
+            } else {
+                TextButton(onClick = { editor.datasetClips() }, enabled = editor.canDatasetClips) { Text("Apply") }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        title = { Text("Dataset clips") },
         text = {
             Column {
-                Slider(value = editor.settings.sensitivity, onValueChange = { v -> editor.updateSettings { it.copy(sensitivity = v) } })
-                Row {
-                    Text("Fewer scenes", fontSize = 12.sp)
-                    Spacer(Modifier.weight(1f))
-                    Text("More scenes", fontSize = 12.sp)
+                Text("Windows of ${s.clipFrames} frames at 24 fps (${"%.2f".format(s.clipFrames / DatasetClips.FPS)} s) between scene cuts; static windows and what is left over are removed.", fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Frames", Modifier.weight(1f))
+                    // LTX needs 8k + 1 frames.
+                    TextButton(onClick = { change { it.copy(clipFrames = (it.clipFrames - 8).coerceAtLeast(9)) } }) { Text("−8") }
+                    Text("${s.clipFrames}")
+                    TextButton(onClick = { change { it.copy(clipFrames = (it.clipFrames + 8).coerceAtMost(481)) } }) { Text("+8") }
                 }
-                Text("${editor.cut.size} blocks", Modifier.padding(top = 8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Per file", Modifier.weight(1f))
+                    TextButton(onClick = { change { it.copy(clipsPerFile = (it.clipsPerFile - 1).coerceAtLeast(0)) } }) { Text("−") }
+                    Text(if (s.clipsPerFile <= 0) "All" else "${s.clipsPerFile}")
+                    TextButton(onClick = { change { it.copy(clipsPerFile = it.clipsPerFile + 1) } }) { Text("+") }
+                }
+                Text(
+                    when {
+                        !editor.canDatasetClips -> "Find scenes first: the whole file must be analysed."
+                        editor.isDatasetCut && kept == 0 -> "No window fits: no stretch between cuts is long enough and moving. Try fewer frames or lower sensitivity."
+                        editor.isDatasetCut -> "$kept clips. Save clips… saves each as its own file; Undo brings back the cut before."
+                        else -> "Apply replaces the cut with the clips; Undo brings it back."
+                    },
+                    Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
     )
 }
+
+/** *Best loop*: searching, with Cancel, then what it changed. */
+@Composable
+private fun LoopFitDialog(state: LoopFitState, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text(if (state.running) "Cancel" else "OK") } },
+        title = { Text("Best loop") },
+        text = { Text(state.text, fontSize = 13.sp) },
+    )
+}
+
+/**
+ * *Duplicate…*: a number of copies of the selected block, or as many as it takes to play for at
+ * least a length (a whole number of seconds).
+ */
+@Composable
+private fun DuplicateDialog(editor: CutEditor, onDismiss: () -> Unit) {
+    val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
+    val us = editor.segmentDurationUs(editor.cut[i]).coerceAtLeast(1)
+    var copies by remember { mutableStateOf(1) }
+    // Plays (the block and its copies) to last at least [seconds].
+    fun fill(seconds: Long) {
+        copies = ((seconds * 1_000_000 + us - 1) / us - 1).toInt().coerceIn(1, MAX_COPIES)
+    }
+    val totalUs = us * (copies + 1)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                editor.duplicateSelected(copies)
+            }) { Text("Duplicate") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = { Text("Duplicate block") },
+        text = {
+            Column {
+                Text("The block is ${Ruler.format(us, millis = true)} long.", fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Copies", Modifier.weight(1f))
+                    TextButton(onClick = { copies = (copies - 1).coerceAtLeast(1) }) { Text("−") }
+                    Text("$copies")
+                    TextButton(onClick = { copies = (copies + 1).coerceAtMost(MAX_COPIES) }) { Text("+") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("At least", Modifier.weight(1f))
+                    // Whole seconds below / above the current total, so each tap changes the copies.
+                    TextButton(onClick = { fill((totalUs - us) / 1_000_000) }) { Text("−1 s") }
+                    Text(Ruler.format(totalUs, millis = true))
+                    TextButton(onClick = { fill(totalUs / 1_000_000 + 1) }) { Text("+1 s") }
+                }
+                Text("${copies + 1} plays in a row. Undo takes the copies away.", Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+}
+
+private const val MAX_COPIES = 100

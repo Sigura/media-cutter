@@ -71,6 +71,9 @@ class TimelineZoom {
 private val RULER = 22.dp
 private val STRIP = 64.dp
 private val EDGE_GRAB = 20.dp
+
+/** How far from a boundary a long press grabs it. */
+private val LONG_GRAB = 48.dp
 private val AUTO_SCROLL_EDGE = 36.dp
 
 /** Accent and line colours of the strip. */
@@ -94,8 +97,8 @@ private object TlColors {
 
 /**
  * The filmstrip (todo §13.1): it scrolls under a playhead fixed in the centre; blocks of the cut
- * are drawn over it. A touch near an edge of the selected block drags that edge (snapping to scene
- * boundaries, the playhead and keyframes); anywhere else it scrubs. Tap selects a block, double tap
+ * are drawn over it. A touch near an edge of the selected block, or a long press near any boundary,
+ * drags that edge (snapping to scene boundaries, the playhead and keyframes); anywhere else it scrubs. Tap selects a block, double tap
  * toggles it removed. Pinch, or `Ctrl` + wheel, zooms; the wheel steps. With a mouse (Chromebook,
  * DeX) hovering shows the time under the pointer and a right click opens the block's menu.
  */
@@ -115,7 +118,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
     val ed by rememberUpdatedState(editor)
     var hoverX by remember { mutableStateOf<Float?>(null) }
     // Right click: the pointer position and the frame under it.
-    var context by remember { mutableStateOf<Pair<Offset, FramePos>?>(null) }
+    var context by remember { mutableStateOf<Triple<Offset, FramePos, Int>?>(null) }
 
     fun layout(): TimelineLayout = TimelineLayout(ed.cut, zoom.pxPerFrame.coerceAtLeast(1e-6f), ed.settings.hideRemoved, stubPx)
 
@@ -162,13 +165,13 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                         preview.stopPlaying()
                         val l = layout()
                         if (down.buttons.isSecondaryPressed) {
-                            val at = l.positionAt(first.position.x + l.centreOf(ed.current) - size.width / 2f)
-                            ed.select(ed.cut.indexOf(at))
-                            context = first.position to at
+                            val x = first.position.x + l.centreOf(ed.current, ed.currentIndex) - size.width / 2f
+                            ed.select(l.segmentAt(x))
+                            context = Triple(first.position, l.positionAt(x), l.segmentAt(x))
                             first.consume()
                             continue
                         }
-                        val scroll = l.centreOf(ed.current) - size.width / 2f
+                        val scroll = l.centreOf(ed.current, ed.currentIndex) - size.width / 2f
                         val x0 = first.position.x
                         val contentX0 = x0 + scroll
                         // Edge of the selected block under the finger: the boundary before it (sel) or after it (sel + 1).
@@ -179,16 +182,37 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                             else if (abs(contentX0 - l.end(sel)) <= grabPx && ed.cut.movable(sel + 1)) edge = sel + 1
                         }
                         val dragId = ++dragIds
-                        val startCentre = l.centreOf(ed.current)
+                        val startCentre = l.centreOf(ed.current, ed.currentIndex)
                         var moved = false
                         var pinchStart = 0f
                         var zoomAtPinch = zoom.pxPerFrame
                         var lastSnap: Int? = null
                         var pointerX = x0
+                        // A long press near any movable boundary grabs it, selected block or not.
+                        val downAt = System.currentTimeMillis()
+                        var grabbed = false
                         while (true) {
                             // At the screen edges an edge drag scrolls on its own, so wake up every frame there.
                             val atEdge = edge >= 0 && (pointerX < edgePx || pointerX > size.width - edgePx)
-                            val ev = if (atEdge) withTimeoutOrNull(16) { awaitPointerEvent() } else awaitPointerEvent()
+                            val longWait = if (edge < 0 && !moved && !grabbed) {
+                                (viewConfiguration.longPressTimeoutMillis - (System.currentTimeMillis() - downAt)).coerceAtLeast(1)
+                            } else {
+                                null
+                            }
+                            val ev = when {
+                                atEdge -> withTimeoutOrNull(16) { awaitPointerEvent() }
+                                longWait != null -> withTimeoutOrNull(longWait) { awaitPointerEvent() }
+                                else -> awaitPointerEvent()
+                            }
+                            if (ev == null && longWait != null) {
+                                grabbed = true
+                                edge = layout().boundaryNear(contentX0, LONG_GRAB.toPx())
+                                if (edge >= 0) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    ed.select(edge)
+                                }
+                                continue
+                            }
                             val pressed = ev?.changes?.filter { it.pressed } ?: emptyList()
                             if (ev != null && pressed.isEmpty()) break
                             if (pressed.size >= 2) {
@@ -211,7 +235,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                             if (edge >= 0) {
                                 if (atEdge) ed.step(if (pointerX < edgePx) -maxOf(1, (6 / zoom.pxPerFrame).toInt()) else maxOf(1, (6 / zoom.pxPerFrame).toInt()))
                                 val lay = layout()
-                                val sc = lay.centreOf(ed.current) - size.width / 2f
+                                val sc = lay.centreOf(ed.current, ed.currentIndex) - size.width / 2f
                                 val seg = ed.cut[edge]
                                 val under = lay.positionAt(pointerX + sc)
                                 val range = ed.cut.boundaryRange(edge)
@@ -231,11 +255,13 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                                 ed.moveBoundary(edge, f, dragId)
                                 preview.show(FramePos(seg.source, f))
                             } else if (pressed.isNotEmpty()) {
-                                ed.seek(layout().positionAt(startCentre - (pointerX - x0)))
+                                val lay = layout()
+                                val x = startCentre - (pointerX - x0)
+                                ed.seek(lay.positionAt(x), lay.segmentAt(x))
                             }
                         }
                         if (edge >= 0 && moved) preview.show(ed.current)
-                        if (!moved) {
+                        if (!moved && !grabbed) {
                             val i = layout().segmentAt(contentX0)
                             val now = System.currentTimeMillis()
                             if (i == lastTapBlock && now - lastTapAt < 350) {
@@ -258,7 +284,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
         zoom.max = thumbs.width(editor.current.source).toFloat().coerceAtLeast(zoom.min)
         if (zoom.pxPerFrame <= 0f) zoom.pxPerFrame = zoom.min else if (zoom.pxPerFrame !in zoom.min..zoom.max) zoom.set(zoom.pxPerFrame)
         val l = layout()
-        val scroll = l.centreOf(editor.current) - size.width / 2f
+        val scroll = l.centreOf(editor.current, editor.currentIndex) - size.width / 2f
         val firstSeg = l.segmentAt(scroll)
         val lastSeg = l.segmentAt(scroll + size.width)
         val stripTop = rulerPx
@@ -364,8 +390,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
             drawText(m, topLeft = Offset(tx, rulerPx + 2f))
         }
     }
-    context?.let { (at, pos) ->
-        val i = editor.cut.indexOf(pos)
+    context?.let { (at, pos, i) ->
         val close = { context = null }
         DropdownMenu(
             expanded = true, onDismissRequest = close,
@@ -378,10 +403,10 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                     f()
                 })
             }
-            if (i >= 0) {
+            if (i in 0 until editor.cut.size) {
                 val removed = editor.cut[i].removed
                 item("Split here") {
-                    editor.seek(pos)
+                    editor.seek(pos, i)
                     editor.split()
                 }
                 item(if (removed) "Restore block" else "Remove block") { editor.toggle(i) }
@@ -390,16 +415,25 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                     preview.play(PlayMode.LOOP)
                 }
                 item("Mark in here") {
-                    editor.seek(pos)
+                    editor.seek(pos, i)
                     editor.mark(isIn = true)
                 }
                 item("Mark out here") {
-                    editor.seek(pos)
+                    editor.seek(pos, i)
                     editor.mark(isIn = false)
                 }
                 item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }
+                item("Duplicate block") { editor.duplicateSelected() }
+                item("Duplicate…") {
+                    editor.select(i)
+                    editor.duplicating = true
+                }
+                item("Best loop", editor.loopFit?.running != true) {
+                    editor.select(i)
+                    editor.bestLoop()
+                }
             }
         }
     }

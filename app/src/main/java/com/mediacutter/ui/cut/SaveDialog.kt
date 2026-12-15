@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.sp
 import com.mediacutter.data.SaveMode
 import com.mediacutter.data.save.SaveTask
 import com.mediacutter.domain.Quality
+import com.mediacutter.domain.Seams
 import com.mediacutter.domain.Ruler
 import com.mediacutter.domain.SaveNames
 import kotlinx.coroutines.Dispatchers
@@ -44,11 +45,14 @@ fun saveExtension(editor: CutEditor): String = if (editor.isVideo) "mp4" else ed
  * video, *Replace original*, and *Each kept block as its own file* (step 6).
  */
 @Composable
-fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) -> Unit, onDismiss: () -> Unit) {
+fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean, smoothSeams: Boolean) -> Unit, onDismiss: () -> Unit) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
     var replace by remember { mutableStateOf(true) }
     var withoutSound by remember { mutableStateOf(false) }
-    var eachBlock by remember { mutableStateOf(false) }
+    // Dataset clips are meant to be saved one file each.
+    var eachBlock by remember { mutableStateOf(editor.isDatasetCut && editor.cut.segments.count { !it.removed } > 1) }
+    var smooth by remember { mutableStateOf(true) }
+    val seams = (!editor.isVideo || editor.settings.saveMode == SaveMode.EXACT) && Seams.find(editor.cut).isNotEmpty()
     val kept = editor.cut.segments.count { !it.removed }
     val src = editor.sources[0].file
     val ext = saveExtension(editor)
@@ -60,7 +64,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
     val result = editor.resultDurationUs()
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock, withoutSound && editor.hasSound) }, enabled = result > 0) { Text(if (replacing) "Save" else "Save as") } },
+        confirmButton = { TextButton(onClick = { onSave(replace && !eachBlock, eachBlock, withoutSound && editor.hasSound, smooth && seams && !eachBlock) }, enabled = result > 0) { Text(if (replacing) "Save" else "Save as") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
         title = { Text("Save cut") },
         text = {
@@ -77,7 +81,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                     Choice("Exact", "Cuts at the chosen frames; the video is re-encoded", editor.settings.saveMode == SaveMode.EXACT) {
                         editor.updateSettings { it.copy(saveMode = SaveMode.EXACT) }
                     }
-                    Choice("No quality loss", "Cuts move to keyframes; the streams are copied", editor.settings.saveMode == SaveMode.KEYFRAMES) {
+                    Choice("No quality loss", "The streams are copied; cuts move inward to keyframes", editor.settings.saveMode == SaveMode.KEYFRAMES) {
                         editor.updateSettings { it.copy(saveMode = SaveMode.KEYFRAMES) }
                     }
                     if (editor.settings.saveMode == SaveMode.EXACT) QualityRow(editor)
@@ -86,6 +90,12 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                     Row(Modifier.fillMaxWidth().clickable { withoutSound = !withoutSound }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = withoutSound, onCheckedChange = null, modifier = Modifier.padding(12.dp))
                         Text("Without sound")
+                    }
+                }
+                if (seams && !eachBlock) {
+                    Row(Modifier.fillMaxWidth().clickable { smooth = !smooth }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = smooth, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                        Text("Smooth seams of duplicated blocks")
                     }
                 }
                 if (kept > 1) {
@@ -147,7 +157,7 @@ fun SaveProgress(tasks: List<SaveTask>, modifier: Modifier = Modifier) {
         for (t in tasks) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Saving ${t.name}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (t.preparing) "Preparing ${t.name}…" else "Saving ${t.name}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val p = t.progress
                     if (p == null) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())

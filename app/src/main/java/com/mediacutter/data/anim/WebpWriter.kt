@@ -3,6 +3,7 @@ package com.mediacutter.data.anim
 import com.mediacutter.domain.AnimFrameRules
 import com.mediacutter.domain.AnimOut
 import com.mediacutter.domain.AnimPlan
+import com.mediacutter.domain.Fade
 import com.mediacutter.domain.FramePos
 import java.io.BufferedOutputStream
 import java.io.File
@@ -28,7 +29,8 @@ fun interface WebpEncoder {
  * `XMP ` after the frames. The container is pure Kotlin.
  */
 object WebpWriter {
-    fun plan(inputs: List<WebpInput>, frames: List<FramePos>): List<AnimOut> = AnimPlan.plan(frames, { inputs[it] })
+    fun plan(inputs: List<WebpInput>, frames: List<FramePos>, fades: Map<Int, Fade> = emptyMap()): List<AnimOut> =
+        AnimPlan.plan(frames, { inputs[it] }, fades)
 
     fun write(inputs: List<WebpInput>, plan: List<AnimOut>, canvases: CanvasSource, encoder: WebpEncoder, out: File, progress: WriteProgress) {
         val first = inputs[0]
@@ -54,7 +56,7 @@ object WebpWriter {
                     copyChunk(input.src, Chunk("ANMF", f.dataOffset - 24, 16L + f.dataSize), o)
                     continue
                 }
-                val canvas = canvases.canvas(a.source, a.frame)
+                val canvas = canvases.canvas(a)
                 val still = encoder.encode(canvas, w, h)
                 val bits = chunks(ArraySource(still), 12, still.size.toLong()).filter { it.id == "ALPH" || it.id == "VP8 " || it.id == "VP8L" }
                 if (bits.isEmpty()) throw CutException("The WebP encoder gave no image")

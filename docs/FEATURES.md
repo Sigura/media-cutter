@@ -30,16 +30,23 @@
 | Undo / redo (200 steps; one edge drag is one step) | ✅ |
 | *Play*, *Play result* (removed blocks skipped), loop the selected block | ✅ |
 | *Hide removed*: the timeline shows removed blocks as stubs | ✅ |
+| Long press near a boundary on the timeline, then drag, moves it without selecting a block first | ◐ not checked on a device |
+| Settings screen from home and the editor's ⋮: scenes, saving, timeline | ◐ not checked on a device |
+| *Duplicate block* (⋮, right-click menu, `Ctrl` + `D`); playhead, selection and tiles tell the copies apart | ◐ not checked on a device |
 
 ### Scenes
 
 | Feature | Status |
 | --- | --- |
 | Scene detection from 64×64 grey frames: hard cuts, blank and static groups, long groups divided evenly (static and blank stay whole) | ✅ |
-| Sensitivity slider and longest-group limit regroup at once, without decoding again; a boundary you placed never moves | ✅ |
+| Sensitivity, *Longest group* and *Shortest group* (sliders with *Off*) regroup at once, without decoding again; a boundary you placed never moves | ✅ |
+| *Auto*: Longest and Shortest group from the open file's scene lengths | ✅ |
 | Analysis runs in the background with progress, cached per file; videos over 10 minutes wait for *Find scenes* | ✅ |
 | Scenes grid (panel or sheet): tiles with first / middle / last frame, tap removes, long press loops, *Select* for several | ✅ |
+| Scenes grid *Select*: *Split…* into equal parts, *Unite* picked neighbours | ◐ not checked on a device |
+| *Best loop*: the selected block's borders move to where its end jumps back to its start most smoothly | ◐ not checked on a device |
 | *Remove all static*, *Remove all blank* | ✅ |
+| *Dataset clips*: fixed windows (121 frames at 24 fps) between cuts, static ones and leftovers removed, at most 3 per file | ◐ not checked on a device |
 
 ### Saving
 
@@ -51,6 +58,8 @@
 | *Without sound* | ✅ |
 | Video, *No quality loss*: cuts move to keyframes and the streams are copied; when that isn't possible the app says so and offers *Exact* | ◐ not checked on a device |
 | GIF, WebP and APNG writers: kept frames copied byte for byte, the frame after a cut composed into a full frame | ◐ output not checked in browsers and the Android decoder |
+| *Smooth seams of duplicated blocks* (animations): the picture difference across a jump next to a copy is faded over up to 8 frames each side | ◐ output not checked on a device |
+| *Smooth seams* for videos saved *Exact*: a GL effect per clip | ◐ not checked on a device (orientation of the difference, rotated videos, frame times per clip) |
 | *Each kept block as its own file* (`name.cut-01.ext`, …) | ✅ |
 | *Replace original*: the original goes to the trash for 7 days, with *Undo*, and *Restore* on the home screen | ✅ |
 | Saves run in a foreground service with a progress notification and *Cancel*; the screen stays on while the app is in front | ◐ not checked on a device |

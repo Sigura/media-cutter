@@ -19,6 +19,7 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
@@ -31,6 +32,7 @@ import com.mediacutter.data.exportErrorText
 import com.mediacutter.data.anim.ApngInput
 import com.mediacutter.data.anim.ApngWriter
 import com.mediacutter.data.anim.CutException
+import com.mediacutter.data.anim.FadedCanvases
 import com.mediacutter.data.anim.FileSource
 import com.mediacutter.data.anim.GifInput
 import com.mediacutter.data.anim.GifWriter
@@ -47,7 +49,9 @@ import com.mediacutter.data.media.PlatformWebpEncoder
 import com.mediacutter.domain.AnimPlan
 import com.mediacutter.domain.Clip
 import com.mediacutter.domain.Cut
+import com.mediacutter.domain.Fade
 import com.mediacutter.domain.FramePos
+import com.mediacutter.domain.Seams
 import com.mediacutter.domain.ExportPlan
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.SaveNames
@@ -72,6 +76,10 @@ class SaveTask(val name: String, private val onCancel: () -> Unit) {
     var progress by mutableStateOf<Float?>(null)
         internal set
 
+    /** Still getting ready (reading seam frames, starting the encoder): nothing is written yet. */
+    var preparing by mutableStateOf(false)
+        internal set
+
     fun cancel() = onCancel()
 }
 
@@ -93,6 +101,8 @@ data class SaveRequest(
     val hasSound: Boolean = false,
     /** The result has no sound track. */
     val withoutSound: Boolean = false,
+    /** Animations: fade the jumps next to duplicated blocks ([Seams]). */
+    val smoothSeams: Boolean = false,
     /** Set for one file of *Each kept block as its own file*: named `name.cut-NN.ext`. */
     val part: SavePart? = null,
 )
@@ -252,15 +262,37 @@ class Saves(
 
     /** True when the user cancelled it. */
     private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: OnSaved): Boolean {
-        val src = r.sources[0]
         val dir = r.dir
         val target = withContext(Dispatchers.IO) {
             dir.mkdirs()
             File(dir, targetName(r, "mp4", dir))
         }
         val part = File(target.path + ".part")
+        val outcome = CompletableDeferred<Outcome>()
+        var transformer: Transformer? = null
+        // Shown at once: reading seam frames and starting the encoder can take seconds before any progress.
+        val task = SaveTask(target.name) {
+            transformer?.cancel()
+            outcome.complete(Outcome.Cancelled)
+        }
+        task.preparing = true
+        running.add(task)
+        try {
+            val seams = if (r.smoothSeams && !r.keyframes) withContext(Dispatchers.IO) { seamEffects(r, clips) } else emptyList()
+            if (outcome.isCompleted) return true
+            return runTransformer(r, clips, seams, target, part, outcome, task, onSaved) { transformer = it }
+        } finally {
+            running.remove(task)
+        }
+    }
+
+    /** The rest of [runVideo]: [task] is shown, [outcome] completes on Cancel; [started] gets the transformer. */
+    private suspend fun runTransformer(
+        r: SaveRequest, clips: List<Clip>, seams: List<SeamEffect?>, target: File, part: File,
+        outcome: CompletableDeferred<Outcome>, task: SaveTask, onSaved: OnSaved, started: (Transformer) -> Unit,
+    ): Boolean {
+        val src = r.sources[0]
         return withPart(part) {
-            val outcome = CompletableDeferred<Outcome>()
             var note: String? = null
             val builder = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {
@@ -284,11 +316,7 @@ class Saves(
                 builder.setEncoderFactory(DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(settings).build())
             }
             val transformer = builder.build()
-            val task = SaveTask(target.name) {
-                transformer.cancel()
-                outcome.complete(Outcome.Cancelled)
-            }
-            running.add(task)
+            started(transformer)
             val poll = scope.launch {
                 val h = ProgressHolder()
                 while (true) {
@@ -297,7 +325,8 @@ class Saves(
                 }
             }
             val result = try {
-                transformer.start(composition(r, clips), part.path)
+                transformer.start(composition(r, clips, seams), part.path)
+                task.preparing = false
                 outcome.await()
             } catch (e: IllegalArgumentException) {
                 Outcome.Failed(ExportException.createForUnexpected(e))
@@ -305,7 +334,6 @@ class Saves(
                 Outcome.Failed(ExportException.createForUnexpected(e))
             } finally {
                 poll.cancel()
-                running.remove(task)
             }
             when (result) {
                 Outcome.Cancelled -> {
@@ -380,7 +408,8 @@ class Saves(
             }
             var cancelled = false
             val done = try {
-                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, part, progress) }
+                val fades = if (r.smoothSeams) Seams.fades(r.cut, frames) else emptyMap()
+                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, fades, part, progress) }
                 true
             } catch (e: InterruptedException) {
                 cancelled = true
@@ -400,22 +429,25 @@ class Saves(
         }
     }
 
-    private fun writeAnimated(files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, part: File, progress: WriteProgress) {
+    private fun writeAnimated(
+        files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, fades: Map<Int, Fade>, part: File, progress: WriteProgress,
+    ) {
         val srcs = files.map { FileSource(it) }
         try {
-            AnimCanvases(files, infos).use { canvases ->
+            AnimCanvases(files, infos).use { decoded ->
+                val canvases = if (fades.isEmpty()) decoded else FadedCanvases(decoded)
                 when (kind) {
                     AnimKind.GIF -> {
                         val inputs = srcs.mapIndexed { i, s -> GifInput(s, infos[i].gif!!) }
-                        BufferedOutputStream(FileOutputStream(part)).use { GifWriter.write(inputs, GifWriter.plan(inputs, frames), canvases, it, progress) }
+                        BufferedOutputStream(FileOutputStream(part)).use { GifWriter.write(inputs, GifWriter.plan(inputs, frames, fades), canvases, it, progress) }
                     }
                     AnimKind.WEBP -> {
                         val inputs = srcs.mapIndexed { i, s -> WebpInput(s, infos[i].webp!!) }
-                        WebpWriter.write(inputs, WebpWriter.plan(inputs, frames), canvases, PlatformWebpEncoder, part, progress)
+                        WebpWriter.write(inputs, WebpWriter.plan(inputs, frames, fades), canvases, PlatformWebpEncoder, part, progress)
                     }
                     AnimKind.APNG -> {
                         val inputs = srcs.mapIndexed { i, s -> ApngInput(s, infos[i].apng!!) }
-                        BufferedOutputStream(FileOutputStream(part)).use { ApngWriter.write(inputs, ApngWriter.plan(inputs, frames), canvases, it, progress) }
+                        BufferedOutputStream(FileOutputStream(part)).use { ApngWriter.write(inputs, ApngWriter.plan(inputs, frames, fades), canvases, it, progress) }
                     }
                 }
             }
@@ -476,6 +508,21 @@ class Saves(
         )
     }
 
+    /** Per clip, the [SeamEffect] of its seams with a duplicated block, or null; reads the seams' end frames. */
+    private fun seamEffects(r: SaveRequest, clips: List<Clip>): List<SeamEffect?> {
+        val seams = Seams.videoSeams(clips)
+        if (seams.isEmpty()) return emptyList()
+        val residuals = seams.associate { it.clip to SeamEffect.residual(r.sources, r.tables, it.a, it.b) }
+        val fades = Seams.clipFades(clips, seams, r.tables::get)
+        return clips.indices.map { i ->
+            val before = residuals[i]
+            val after = residuals[i + 1]
+            if (fades[i].isEmpty() || before == null && after == null) return@map null
+            val t = r.tables[clips[i].source]
+            SeamEffect(fades[i], before, after, toleranceUs = t.spanUs(clips[i].first, clips[i].first) / 2)
+        }
+    }
+
     private companion object {
         /** Failures a sound track the device can't decode may cause. */
         val SOUND_SUSPECTS = setOf(
@@ -490,8 +537,8 @@ class Saves(
      * One clipped item per kept block, in one sequence. Clip times are the table's (container time
      * minus the first sample's), assumed equal to Transformer's positions (**verify**, as for seeks).
      */
-    private fun composition(r: SaveRequest, clips: List<Clip>): Composition {
-        val items = clips.map { c ->
+    private fun composition(r: SaveRequest, clips: List<Clip>, seams: List<SeamEffect?>): Composition {
+        val items = clips.mapIndexed { i, c ->
             val t = r.tables[c.source]
             val clipping = MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionUs(c.startUs)
@@ -499,7 +546,9 @@ class Saves(
                 .setStartsAtKeyFrame(r.keyframes)
                 .build()
             val item = MediaItem.Builder().setUri(Uri.fromFile(r.sources[c.source])).setClippingConfiguration(clipping).build()
-            EditedMediaItem.Builder(item).setRemoveAudio(r.withoutSound).build()
+            val b = EditedMediaItem.Builder(item).setRemoveAudio(r.withoutSound)
+            seams.getOrNull(i)?.let { b.setEffects(Effects(emptyList(), listOf(it))) }
+            b.build()
         }
         return Composition.Builder(EditedMediaItemSequence.Builder(items).build())
             .setTransmuxVideo(r.keyframes)

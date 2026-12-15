@@ -24,6 +24,18 @@ class TimelineTest {
     }
 
     @Test
+    fun boundaryNearAPoint() {
+        // Boundaries at x 80 (before 1) and 120 (before 2).
+        val l = TimelineLayout(cut(), 2f, hideRemoved = false, stubPx = 6f)
+        assertEquals(1, l.boundaryNear(90f, 30f))
+        assertEquals(2, l.boundaryNear(105f, 30f))
+        assertEquals(-1, l.boundaryNear(40f, 30f))
+        // Block 1 moved after block 2: no boundary there continues the source, so none can move.
+        val moved = TimelineLayout(cut().move(1, 2), 2f, hideRemoved = false, stubPx = 6f)
+        assertEquals(-1, moved.boundaryNear(80f, 30f))
+    }
+
+    @Test
     fun snapPicksTheNearestWithinTolerance() {
         assertEquals(12, Snap.snap(10, listOf(3, 12, 20), 3))
         assertNull(Snap.snap(10, listOf(3, 20), 3))
@@ -38,8 +50,8 @@ class TimelineTest {
         assertEquals("2:03.250", Ruler.format(123_250_000, millis = true))
     }
 
-    private fun table(n: Int, keyEvery: Int) =
-        FrameTable(LongArray(n) { it * 40_000L }, BooleanArray(n) { it % keyEvery == 0 }, n * 40_000L)
+    private fun table(n: Int, keyEvery: Int, reordered: Boolean = false) =
+        FrameTable(LongArray(n) { it * 40_000L }, BooleanArray(n) { it % keyEvery == 0 }, n * 40_000L, reordered = reordered)
 
     @Test
     fun exactClipsJoinNeighbours() {
@@ -51,14 +63,20 @@ class TimelineTest {
     }
 
     @Test
-    fun keyframeClipsWiden() {
+    fun keyframeClipsOnlyShrink() {
         // Keyframes at 0, 25, 50, 75. Kept 0..39 and 60..99, removed 40..59.
         val c = Cut.whole(0, 100).removeRange(0, 40, 59)
-        val clips = ExportPlan.clips(c, { table(100, 25) }, keyframeMode = true)
-        // 0..39 ends before keyframe 50 -> 0..49; 60..99 starts at keyframe 50 -> touches: one clip.
-        assertEquals(listOf(0 to 99), clips.map { it.first to it.last })
+        // Without B-frames the ends stay; 60..99 starts at keyframe 75.
+        assertEquals(listOf(0 to 39, 75 to 99), ExportPlan.clips(c, { table(100, 25) }, keyframeMode = true).map { it.first to it.last })
+        // With B-frames 0..39 ends before keyframe 25; 75..99 runs to the end of the source.
+        assertEquals(listOf(0 to 24, 75 to 99), ExportPlan.clips(c, { table(100, 25, reordered = true) }, keyframeMode = true).map { it.first to it.last })
+        // Kept 0..9 has no keyframe after its start to end before: dropped with B-frames.
         val c2 = Cut.whole(0, 100).removeRange(0, 10, 60)
-        assertEquals(listOf(0 to 24, 50 to 99), ExportPlan.clips(c2, { table(100, 25) }, keyframeMode = true).map { it.first to it.last })
+        assertEquals(listOf(0 to 9, 75 to 99), ExportPlan.clips(c2, { table(100, 25) }, keyframeMode = true).map { it.first to it.last })
+        assertEquals(listOf(75 to 99), ExportPlan.clips(c2, { table(100, 25, reordered = true) }, keyframeMode = true).map { it.first to it.last })
+        // Neighbouring kept blocks are one run: 0..29 + 30..49 isn't cut at 30.
+        val c3 = Cut.whole(0, 100).split(FramePos(0, 30)).split(FramePos(0, 50)).split(FramePos(0, 70)).toggle(2)
+        assertEquals(listOf(0 to 49, 75 to 99), ExportPlan.clips(c3, { table(100, 25) }, keyframeMode = true).map { it.first to it.last })
     }
 
     @Test
@@ -72,6 +90,8 @@ class TimelineTest {
         assertEquals(4, t.nearestKeyframe(3))
         assertEquals(0, t.keyframeAtOrBefore(3))
         assertEquals(25.0, t.fps, 0.001)
+        assertEquals(true, t.reordered)
+        assertEquals(false, FrameTable.fromSamples(longArrayOf(0, 40_000, 80_000), booleanArrayOf(true, false, false)).reordered)
     }
 
     @Test
@@ -109,6 +129,10 @@ class TimelineTest {
         assertEquals(30f, r.mean[2])
         assertEquals(3, r.analysed)
         assertEquals(true, r.complete)
+        val v = FrameTable.fromSamples(longArrayOf(0, 80_000, 40_000), booleanArrayOf(true, false, false))
+        val vb = java.io.ByteArrayOutputStream()
+        v.write(java.io.DataOutputStream(vb))
+        assertEquals(true, FrameTable.read(java.io.DataInputStream(vb.toByteArray().inputStream())).reordered)
     }
 
     @Test

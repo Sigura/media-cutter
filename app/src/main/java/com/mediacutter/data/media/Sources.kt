@@ -112,6 +112,27 @@ object Sources {
         }
     }
 
+    /** The grey pictures of frames [from] until [until] (exclusive) of [source], each to [each] in a reused buffer. Blocking. */
+    fun greys(source: Source, table: FrameTable, from: Int, until: Int, isCancelled: () -> Boolean, each: (Int, ByteArray) -> Unit) {
+        when (source) {
+            is Source.Video -> source.frames.analyse(
+                table, from, until, isCancelled, chunk = { _, _, _, _ -> },
+                onGrey = { i, g -> if (i >= from) each(i, g) },
+            )
+            is Source.Animated -> Anim.open(source.file, source.info, from).use { dec ->
+                val grey = ByteArray(Grey.SIZE * Grey.SIZE)
+                while (dec.next()) {
+                    if (isCancelled()) throw InterruptedException()
+                    val i = dec.index
+                    if (i >= until) break
+                    if (i < from) continue
+                    Grey.fromArgb(dec.canvas, source.info.width, source.info.height, grey)
+                    each(i, grey)
+                }
+            }
+        }
+    }
+
     private fun analyseAnimated(
         source: Source.Animated,
         table: FrameTable,

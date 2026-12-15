@@ -16,6 +16,49 @@ class ScenesTest {
     private val noLimit = SceneParams(limitSec = 0.0)
 
     @Test
+    fun shortGroupsJoinAcrossTheWeakerBoundary() {
+        // 24 fps: cuts after 47, 53 and 59 leave 6-frame (0.25 s) groups 48..53 and 54..59.
+        val (d, m) = flat(120)
+        d[47] = 60f
+        d[53] = 30f
+        d[59] = 40f
+        assertEquals(4, Scenes.detect(table(24.0, d, m), noLimit).size)
+        val g = Scenes.detect(table(24.0, d, m), noLimit.copy(minSec = 0.4))
+        // 48..53 joins 54..59 (30 < 60); the 12-frame result, 0.5 s, is long enough.
+        assertEquals(listOf(0 to 47, 48 to 59, 60 to 119), g.map { it.first to it.last })
+        assertEquals(BoundaryKind.HARD, g[1].kind)
+        // Longer than every group: one group.
+        assertEquals(1, Scenes.detect(table(24.0, d, m), noLimit.copy(minSec = 10.0)).size)
+    }
+
+    @Test
+    fun nearestSliderPosition() {
+        assertEquals(0, SceneParams.nearest(SceneParams.LONGEST, 0.0))
+        assertEquals(SceneParams.LONGEST.indexOf(5.0), SceneParams.nearest(SceneParams.LONGEST, 5.4))
+        assertEquals(SceneParams.SHORTEST.indexOf(0.75), SceneParams.nearest(SceneParams.SHORTEST, 0.8))
+        assertEquals(SceneParams.LONGEST.size - 1, SceneParams.nearest(SceneParams.LONGEST, 500.0))
+    }
+
+    @Test
+    fun autoFromMedianShot() {
+        // 10 min, shots around 4 s: Longest 8 s, Shortest 1 s.
+        assertEquals(8.0 to 1.0, Scenes.auto(listOf(3.0, 4.0, 5.0, 4.0, 2.0), 600.0))
+        // Short shots: Longest at its 2 s floor, Shortest off under 0.3 s.
+        assertEquals(2.0 to 0.0, Scenes.auto(listOf(0.5, 0.8, 1.0), 30.0))
+        // Long shots: Longest capped at 30 s, Shortest at 2 s.
+        assertEquals(30.0 to 2.0, Scenes.auto(listOf(40.0, 60.0), 300.0))
+    }
+
+    @Test
+    fun autoWithoutCuts() {
+        // One group: about 12 tiles, no shortest.
+        assertEquals(5.0 to 0.0, Scenes.auto(listOf(60.0), 60.0))
+        assertEquals(2.0 to 0.0, Scenes.auto(emptyList(), 6.0))
+        // A 2-hour single shot: 30 s would be 240 tiles, so total / 200 = 36 s, snapped to 45.
+        assertEquals(45.0, Scenes.auto(listOf(7200.0), 7200.0).first, 0.0)
+    }
+
+    @Test
     fun hardCut() {
         val (d, m) = flat(100)
         d[49] = 40f // between frames 49 and 50

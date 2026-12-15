@@ -15,6 +15,7 @@ public final class EditedMediaItem {
     public Builder setFlattenForSlowMotion(boolean flattenForSlowMotion) { return this; }
     public Builder setDurationUs(long durationUs) { return this; }
     public Builder setFrameRate(int frameRate) { return this; }
+    public Builder setEffects(Effects effects) { return this; }
     public EditedMediaItem build() { return null; }
   }
 }
