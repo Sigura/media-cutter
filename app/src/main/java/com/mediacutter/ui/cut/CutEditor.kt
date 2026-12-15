@@ -152,8 +152,10 @@ class CutEditor(
         val a = markIn ?: return false
         val b = markOut ?: return false
         if (a.source != b.source) return false
-        val from = snap(a).frame
-        val to = if (keyframeMode) snap(FramePos(b.source, b.frame + 1)).frame - 1 else b.frame
+        val t = table(a.source)
+        // No quality loss widens the range to where the copied streams can cut, as the save will.
+        val from = if (keyframeMode && t.reordered) t.keyframeAtOrBefore(a.frame) else a.frame
+        val to = if (keyframeMode) t.keyframeAtOrAfter(b.frame + 1) - 1 else b.frame
         if (to < from) return false
         apply(cut.removeRange(a.source, from, to))
         markIn = null

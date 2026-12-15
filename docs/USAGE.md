@@ -65,7 +65,7 @@ The D-pad steps frames (`←` / `→`) and jumps between boundaries (`↑` / `�
 *Save…* (or `Ctrl` + `S`) shows the new file's name and length.
 
 - **Exact** (videos): cuts at the frames you chose; the video is re-encoded to `.mp4` at the source's bitrate. *Quality* sets it higher (×1.5) or smaller (×0.5). An HDR video on a device that can't encode HDR is saved as SDR, and the message says so.
-- **No quality loss** (videos): cuts move to the nearest keyframes and the streams are copied. If the video can't be cut that way, the app says so and offers *Exact*.
+- **No quality loss** (videos): the streams are copied, so each kept part starts at the first keyframe inside it and ends at its last frame (with B-frames, before its last keyframe). Cuts only move inward: up to one keyframe interval (often 1–2 s) of kept video can go, nothing removed comes back. If the video can't be cut that way, the app says so and offers *Exact*.
 - **Each kept block as its own file**: one file per kept block, `name.cut-01.ext`, `name.cut-02.ext`, ….
 - **Without sound** (videos with sound): the result has no sound track. When a save fails on sound the device can't decode (AC-3, DTS, …), the message offers *Save without sound*.
 - **Replace original**: the original goes to the trash for 7 days; the message after the save has *Undo*, and the home screen has *Restore*.

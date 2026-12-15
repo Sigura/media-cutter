@@ -31,34 +31,28 @@ object ExportPlan {
 
     /**
      * The kept segments in output order as clips; neighbours that go on in the same source become
-     * one clip. In [keyframeMode] (*No quality loss*) a clip starts at the keyframe at or before
-     * its first frame and ends right before the keyframe after its last one, so the streams can be
-     * copied; clips that then touch or overlap are joined. A removed block shorter than that span
-     * is kept.
+     * one clip. In [keyframeMode] (*No quality loss*) a clip only shrinks, so nothing removed comes
+     * back: it starts at the first keyframe inside it, and ends at its last frame, or, when the
+     * source has B-frames ([FrameTable.reordered]), right before the last keyframe inside it unless
+     * a keyframe follows it anyway. A clip with nothing left is dropped.
      */
     fun clips(cut: Cut, table: (Int) -> FrameTable, keyframeMode: Boolean): List<Clip> {
-        val out = ArrayList<Clip>()
+        val runs = ArrayList<IntArray>() // source, first, last
         for (s in cut.segments) {
             if (s.removed) continue
-            val t = table(s.source)
-            var a = s.first
-            var b = s.last
-            if (keyframeMode) {
-                a = t.keyframeAtOrBefore(a)
-                var n = b + 1
-                while (n < t.count && !t.keyframes[n]) n++
-                b = n - 1
-            }
-            val prev = out.lastOrNull()
-            if (prev != null && prev.source == s.source && a >= prev.first && a <= prev.last + 1 && b >= prev.last) {
-                out[out.size - 1] = clip(t, s.source, prev.first, b)
-            } else if (prev != null && prev.source == s.source && a >= prev.first && b <= prev.last) {
-                // Already inside the previous clip after moving to keyframes.
-            } else {
-                out.add(clip(t, s.source, a, b))
-            }
+            val prev = runs.lastOrNull()
+            if (prev != null && prev[0] == s.source && s.first == prev[2] + 1) prev[2] = s.last else runs.add(intArrayOf(s.source, s.first, s.last))
         }
-        return out
+        return runs.mapNotNull { (source, first, last) ->
+            val t = table(source)
+            var a = first
+            var b = last
+            if (keyframeMode) {
+                a = t.keyframeAtOrAfter(first)
+                if (t.reordered && last + 1 < t.count && !t.keyframes[last + 1]) b = t.keyframeAtOrBefore(last) - 1
+            }
+            if (a > b) null else clip(t, source, a, b)
+        }
     }
 
     private fun clip(t: FrameTable, source: Int, a: Int, b: Int) = Clip(source, a, b, t.timeUs(a), t.timeUs(b + 1))

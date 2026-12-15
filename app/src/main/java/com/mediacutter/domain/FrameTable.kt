@@ -22,6 +22,8 @@ class FrameTable(
     val analysed: Int = 0,
     /** The container's time of frame 0 (MPEG-TS starts anywhere); [timesUs] count from it. */
     val baseUs: Long = 0,
+    /** Samples come out of presentation order (B-frames): a stream copy can't end at any frame. */
+    val reordered: Boolean = false,
 ) {
     init {
         require(keyframes.size == timesUs.size && diff.size == timesUs.size && mean.size == timesUs.size)
@@ -58,6 +60,13 @@ class FrameTable(
         return k
     }
 
+    /** The first keyframe at or after [i]; [count] when there is none. */
+    fun keyframeAtOrAfter(i: Int): Int {
+        var k = i.coerceAtLeast(0)
+        while (k < count && !keyframes[k]) k++
+        return k
+    }
+
     /** The keyframe nearest to [i]; ties go to the earlier one. */
     fun nearestKeyframe(i: Int): Int {
         val before = keyframeAtOrBefore(i)
@@ -72,7 +81,7 @@ class FrameTable(
         val m = mean.copyOf()
         diffs.copyInto(d, from, 0, minOf(diffs.size, count - from))
         means.copyInto(m, from, 0, minOf(means.size, count - from))
-        return FrameTable(timesUs, keyframes, endUs, d, m, upTo.coerceIn(0, count), baseUs)
+        return FrameTable(timesUs, keyframes, endUs, d, m, upTo.coerceIn(0, count), baseUs, reordered)
     }
 
     /** The cache format (todo §13.1, rule 6): versioned, every array in full. */
@@ -82,6 +91,7 @@ class FrameTable(
         out.writeLong(endUs)
         out.writeInt(analysed)
         out.writeLong(baseUs)
+        out.writeBoolean(reordered)
         for (t in timesUs) out.writeLong(t)
         for (k in keyframes) out.writeBoolean(k)
         for (d in diff) out.writeFloat(d)
@@ -89,7 +99,7 @@ class FrameTable(
     }
 
     companion object {
-        private const val MAGIC = 0x4d43_4632 // "MCF2"
+        private const val MAGIC = 0x4d43_4633 // "MCF3"
 
         fun read(input: DataInputStream): FrameTable {
             if (input.readInt() != MAGIC) throw IOException("not a frame table")
@@ -98,11 +108,12 @@ class FrameTable(
             val end = input.readLong()
             val analysed = input.readInt()
             val base = input.readLong()
+            val reordered = input.readBoolean()
             val t = LongArray(n) { input.readLong() }
             val k = BooleanArray(n) { input.readBoolean() }
             val d = FloatArray(n) { input.readFloat() }
             val m = FloatArray(n) { input.readFloat() }
-            return FrameTable(t, k, end, d, m, analysed.coerceIn(0, n), base)
+            return FrameTable(t, k, end, d, m, analysed.coerceIn(0, n), base, reordered)
         }
 
         /**
@@ -129,7 +140,8 @@ class FrameTable(
                 ts.size >= 2 -> ts[ts.size - 1] - ts[ts.size - 2]
                 else -> 40_000
             }
-            return FrameTable(ts, keys, ts.last() + last, baseUs = base)
+            val reordered = (1 until times.size).any { times[it] < times[it - 1] }
+            return FrameTable(ts, keys, ts.last() + last, baseUs = base, reordered = reordered)
         }
 
         /** A table from per-frame delays (GIF / WebP / APNG); every frame of an animation is a keyframe for editing. */
