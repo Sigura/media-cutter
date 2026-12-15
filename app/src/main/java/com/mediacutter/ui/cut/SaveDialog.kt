@@ -80,7 +80,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                     Choice("Exact", "Cuts at the chosen frames; the video is re-encoded", editor.settings.saveMode == SaveMode.EXACT) {
                         editor.updateSettings { it.copy(saveMode = SaveMode.EXACT) }
                     }
-                    Choice("No quality loss", "The streams are copied; cuts widen to keyframes", editor.settings.saveMode == SaveMode.KEYFRAMES) {
+                    Choice("No quality loss", "The streams are copied; cuts move inward to keyframes", editor.settings.saveMode == SaveMode.KEYFRAMES) {
                         editor.updateSettings { it.copy(saveMode = SaveMode.KEYFRAMES) }
                     }
                     if (editor.settings.saveMode == SaveMode.EXACT) QualityRow(editor)
