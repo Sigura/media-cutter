@@ -31,3 +31,93 @@ Common rule: a kept frame is copied byte for byte with its delay unless it depen
 - **APNG** (`ApngWriter`, pure Kotlin): signature, `IHDR` and the shared chunks copied, new `acTL` (kept frame count, loop count from the source), `fcTL` / `fdAT` renumbered; the first output frame's data is written as `IDAT`. A composed frame is encoded by our own PNG encoder in the source's colour type (RGBA8, RGB8, grey8, palette8 through the source `PLTE` / `tRNS`); a file with 16-bit or sub-byte samples that needs a composed frame can't be cut without loss and says so.
 
 **verify**: the writers' output in Chrome, Firefox, the Android platform decoder and Media Viewer.
+
+### 13.3 Status (2026-12-15)
+
+Steps 1–6 and the layouts of step 7 are done and committed on `claude/media-cutter`; what they do is in `docs/FEATURES.md`, `docs/USAGE.md` and `docs/ARCHITECTURE.md`. The app builds with Gradle (`assembleDebug`, `testDebugUnitTest`, `lintDebug`; also in GitHub Actions). `tools/pure-tests.sh`: 79 tests pass; `tools/typecheck/run.sh`: 0 errors. Nothing has run on a device yet. The review fixes are in §14.
+
+Left:
+
+1. A first run on a device, with the checks below and those of §14.
+2. Open the PR to `master`.
+
+**verify** on a device:
+
+- Analysis decode speed; frame-exact seeking (table times = container time − first sample time, assumed equal to ExoPlayer and Transformer positions); `MediaMetadataRetriever` times for MPEG-TS; timeline smoothness at frame zoom.
+- Transformer input for mkv / avi / ts; audio at cut points; *No quality loss* falling back to the *Save exact* offer.
+- The animated writers' output in Chrome, Firefox, the Android platform decoder and Media Viewer.
+- Saves surviving the app in the background (foreground service), the notification's progress and *Cancel*.
+- *Each kept block as its own file*: the saves run one after another, names `name.cut-NN.ext`, *Cancel* stops the rest.
+- Open from other apps: Media Cutter under *Edit* / *Open with* in Google Photos, Samsung Gallery and Files (not under *Open with* for still PNG / WebP); the saved file comes back to the app that asked for the edit; a picker file without a path is copied and saved to `Movies/MediaCutter`, also without all-files access.
+- Android TV: focus returns to the editor after ⋮ and after dialogs (Save, Sensitivity); the D-pad may not reach the scenes tiles in the wide layout.
+- Mouse: the right-click block menu opens at the pointer on the timeline.
+- Dragging tiles in the scenes grid (panel and sheet), including at the grid's edges.
+- Playback: *Pause* stops *Play result* and the block loop; *Play* / *Play result* at the end of the cut start over, for video and animations.
+- Home: a cut closed with Back shows at once under *Cuts in progress*; long press removes it, *Undo* brings it back.
+- A save to a folder that can't be written to (SD card, another app's folder) names the folder in its message.
+- Tabletop layout on a foldable: the preview ends at the hinge, the layout follows the fold opening and closing.
+
+## 14. Fixes from the code review (2026-12-14)
+
+Order of work, one commit per item; `tools/pure-tests.sh` and `tools/typecheck/run.sh` after each.
+
+1. **Real build.** GitHub Actions workflow: `./gradlew assembleDebug testDebugUnitTest lintDebug` on every push, debug APK as an artifact. Fix what the first Gradle build reports.
+2. **Bugs**
+   1. Luma range: stretch limited-range Y (16–235) to 0–255 unless `KEY_COLOR_RANGE` says full; 10-bit output read as the high byte of each sample. Tests in `domain/`.
+   2. Picker URIs: `media.documents` and `downloads.documents` in `Paths.fromUri`; with no path, copy the stream to the cache, edit the copy, save to `Movies/MediaCutter` or `Pictures/MediaCutter`, delete the copy when the editor closes.
+   3. *Replace original*: trashed originals kept 7 days (time in the pending file), purged on start, listed on home with *Restore*.
+   4. Analysis that ends early: the remaining frames get the last picture, so the table is complete.
+   5. `MediaScannerConnection.scanFile` for the result, and for the original's path after *Replace original* and *Undo*.
+   6. Leftover `.part` files: saves in progress recorded in a file, leftovers deleted on start.
+   7. Manifest: `image/png` and `image/webp` only under `ACTION_EDIT` and `ACTION_SEND`.
+   8. *Each kept block as its own file*: `name.cut-01.ext`.
+3. **Device checks** with a test video (frame number burned in; mp4 with B-frames, mkv, webm, ts), fixed where confirmed:
+   1. One time base for the frame table, preview and saved file; debug `VideoFrameMetadataListener` logging a shown frame that differs from the requested one.
+   2. Export quality: bitrate from the source through `DefaultEncoderFactory` / `VideoEncoderSettings`; *Quality* in the save dialog (same as source / higher / smaller); HDR sources.
+   3. Sound the device can't decode: *Save without sound* in the failure message; *Without sound* checkbox in the save dialog.
+   4. Error texts: common Media3 error codes as plain sentences, the code in the log.
+   5. Foreground service for saves: notification with progress and *Cancel*; screen kept on while a save runs in the foreground.
+   6. Time to first timeline on a file over 2 GB; MP4 sample-table parser if slow.
+   7. Several hardware decoders at once (4K HEVC).
+   8. Thumbnail speed at frame zoom.
+   9. Scrubbing on long-GOP files; pause the player when the activity stops.
+4. **Smaller**: *static* and *blank* groups not divided by the longest-group rule; `setResult` with the saved URI for `ACTION_EDIT`; content descriptions on every icon button.
+
+Ideas, only after asking: a *Dataset clips* preset, an audio waveform, slow cross-dissolve detection.
+
+### 14.1 Status (2026-12-15)
+
+All checks pass after every item: `tools/pure-tests.sh` (79 tests), `tools/typecheck/run.sh` (0 errors) and `./gradlew assembleDebug testDebugUnitTest lintDebug`. Nothing has run on a device (no device or adb here), so every device check in section 3 is still open. `tools/make-test-videos.sh` writes the test videos for them.
+
+1. **Real build: fixed.** The app compiled as it was, and the Media3 calls were right. The unit tests didn't compile (`javax.imageio` isn't in android.jar). Lint failed on 46 Media3 calls without `@OptIn(UnstableApi)`. The Jellyfin FFmpeg decoder 1.6.1+2 pulls in Media3 1.7.1, so the catalog now declares 1.7.1. Media Viewer has the same mismatch.
+
+Section 2:
+
+| Item | Result |
+| --- | --- |
+| 2.1 Luma range, 10-bit | Fixed (`Grey.fromYPlane`, tests) |
+| 2.2 Picker URIs | Fixed: media and downloads providers resolved; otherwise a cache copy is edited and saved to `Movies/` or `Pictures/MediaCutter` |
+| 2.3 Replace original | Fixed: kept 7 days, *Restore* on home |
+| 2.4 Analysis that ends early | Fixed |
+| 2.5 Media scan | Fixed |
+| 2.6 Leftover `.part` files | Fixed |
+| 2.7 Manifest | Fixed; `SEND_MULTIPLE` added for videos and GIFs |
+| 2.8 File names | Fixed: `name.cut-01.ext` |
+
+Section 3 (all need a device; the code that was asked for regardless is done):
+
+| Item | Result |
+| --- | --- |
+| 3.1 One time base | Open: needs a device. Debug builds log a preview frame that differs from the table's. `MediaExtractorCompat` exists in Media3 1.7.1 if the check fails |
+| 3.2 Export quality | Done: bitrate from the source, *Quality* in the save dialog, a note when HDR is tone-mapped. Open: HDR sources and devices without an HDR encoder |
+| 3.3 Sound the device can't decode | Done: *Without sound* checkbox, *Save without sound* offered after a decoder or audio failure. Open: whether Transformer fails on AC-3 / DTS (`frames-ac3.mkv`) |
+| 3.4 Error texts | Fixed |
+| 3.5 Saves in the background | Done: foreground service with progress and *Cancel*, screen kept on. Open: check on a device |
+| 3.6 Time to first timeline | Open: needs a 2 GB file on a device; the MP4 sample-table parser waits for that measurement |
+| 3.7 Decoders at once | Open: needs a device (`frames-hevc-4k-10bit.mp4`) |
+| 3.8 Thumbnails at frame zoom | Open: needs a device |
+| 3.9 Scrubbing | Done: the player pauses when the activity stops. Open: drag lag on long-GOP files |
+
+Section 4: *static* and *blank* groups stay whole; `ACTION_EDIT` returns the saved URIs; every icon button already had a content description (no change).
+
+Still open from the earlier review, not asked for: scenes picks stored as block numbers shift on regroup; frame step buttons aren't keyboard-focusable.

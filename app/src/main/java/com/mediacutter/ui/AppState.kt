@@ -1,0 +1,235 @@
+package com.mediacutter.ui
+
+import android.net.Uri
+import android.util.Log
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.mediacutter.MediaCutterApp
+import com.mediacutter.data.UiMessage
+import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.fs.Paths
+import com.mediacutter.data.fs.SourceKey
+import com.mediacutter.data.fs.TAG
+import com.mediacutter.data.media.Opened
+import com.mediacutter.data.media.Source
+import com.mediacutter.data.media.Sources
+import com.mediacutter.ui.cut.CutEditor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+
+sealed interface Screen {
+    data object Home : Screen
+    data class Opening(val name: String, val progress: Float, val copying: Boolean = false) : Screen
+    class Editing(val editor: CutEditor) : Screen
+}
+
+/**
+ * Navigation and the file being edited. Lives in the application, so the editor survives the
+ * activity (it is not recreated on configuration changes anyway, as in Media Viewer).
+ */
+@Stable
+class AppState(private val app: MediaCutterApp) {
+    var screen by mutableStateOf<Screen>(Screen.Home)
+        private set
+    var drafts by mutableStateOf<List<Drafts.Draft>>(emptyList())
+        private set
+    private var openJob: Job? = null
+
+    /** Reloads the home screen's cuts in progress once [after] (a draft being written) is done. */
+    fun refreshDrafts(after: Job? = null) {
+        app.appScope.launch {
+            after?.join()
+            drafts = withContext(Dispatchers.IO) { app.drafts.all().filter { File(it.sources[0].path).isFile } }
+        }
+    }
+
+    /** Forgets a cut in progress; the message offers it back. */
+    fun removeDraft(d: Drafts.Draft) {
+        refreshDrafts(app.appScope.launch(Dispatchers.IO) { app.drafts.remove(d.sources[0]) })
+        app.messages.show(
+            UiMessage("Removed ${File(d.sources[0].path).name} from cuts in progress", actionLabel = "Undo", onAction = {
+                refreshDrafts(app.appScope.launch(Dispatchers.IO) { app.drafts.put(d) })
+            }),
+        )
+    }
+
+    /** Opens [path] in the editor; a file that can't be edited says why and stays on the home screen. */
+    fun open(path: String, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
+        startOpen(File(path).name, path = path, copyOf = null, afterOpen, onFail)
+
+    /**
+     * Opens a file the app can't reach by path: it is copied to the cache first (with progress and
+     * Stop), and the cut is saved to shared storage. The copy is deleted when the editor closes.
+     */
+    fun openCopy(uri: Uri, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
+        startOpen("…", path = null, copyOf = uri, afterOpen, onFail)
+
+    /**
+     * [afterOpen] runs once the editor shows the file (shared files appended to it); [onFail] gets
+     * why it can't be edited instead of the message at the bottom.
+     */
+    private fun startOpen(name: String, path: String?, copyOf: Uri?, afterOpen: (() -> Unit)?, onFail: ((String) -> Unit)?) {
+        val fail = { text: String -> if (onFail != null) onFail(text) else app.messages.show(text) }
+        openJob?.cancel()
+        closeEditor()
+        screen = Screen.Opening(name, 0f, copying = copyOf != null)
+        openJob = app.appScope.launch {
+            val job = coroutineContext[Job]
+            val cancelled = { job?.isActive != true }
+            var shown = name
+            val report = { p: Float ->
+                app.appScope.launch { (screen as? Screen.Opening)?.let { screen = it.copy(name = shown, progress = p) } }
+                Unit
+            }
+            var copy: File? = null
+            val (opened, draft) = try {
+                withContext(Dispatchers.IO) {
+                    val file = if (copyOf != null) {
+                        Paths.nameAndSize(app, copyOf).first?.let { shown = it }
+                        report(0f)
+                        Paths.copyToCache(app, copyOf, cancelled, report).also { copy = it }
+                    } else {
+                        File(path!!)
+                    }
+                    app.appScope.launch { (screen as? Screen.Opening)?.let { screen = it.copy(name = file.name, progress = 0f, copying = false) } }
+                    val o = Sources.open(file, app.meta, isCancelled = cancelled, progress = report)
+                    o to if (copy == null) (o as? Opened.Ok)?.let { app.drafts.get(SourceKey(file.path, it.source.size, it.source.mtime)) } else null
+                }
+            } catch (e: InterruptedException) {
+                dropCopy(copy)
+                screen = Screen.Home
+                return@launch
+            } catch (e: IOException) {
+                Log.w(TAG, "Can't copy $copyOf", e)
+                screen = Screen.Home
+                fail("Can't read this file: ${e.message ?: e.javaClass.simpleName}")
+                return@launch
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Can't copy $copyOf", e)
+                screen = Screen.Home
+                fail("The other app no longer lets this file be read. Open it again from there.")
+                return@launch
+            }
+            when (opened) {
+                is Opened.Unsupported -> {
+                    dropCopy(copy)
+                    screen = Screen.Home
+                    fail(opened.message)
+                }
+                is Opened.Ok -> {
+                    val c = copy
+                    val editor = CutEditor(
+                        app.appScope, app.meta, app.drafts, opened.source, opened.table, app.settings.value.value,
+                        onSettings = app.settings::update, draft = draft, isCopy = c != null,
+                        saveDir = if (c != null) Paths.publicDir(opened.source is Source.Video) else opened.source.file.absoluteFile.parentFile ?: File("/"),
+                    )
+                    if (c != null) copies.add(c)
+                    screen = Screen.Editing(editor)
+                    if (draft != null && draft.sources.size > 1) reopenAppended(editor, draft)
+                    afterOpen?.invoke()
+                }
+            }
+        }
+    }
+
+    /** Cache copies the open editor reads; deleted when it closes and no save reads them any more. */
+    private val copies = mutableListOf<File>()
+
+    private fun dropCopy(copy: File?) {
+        if (copy != null) app.appScope.launch(Dispatchers.IO) { Paths.deleteCopy(app, copy) }
+    }
+
+    /** A draft with appended files: they are opened again, and the cut restored when all are unchanged. */
+    private suspend fun reopenAppended(editor: CutEditor, draft: Drafts.Draft) {
+        for (k in draft.sources.drop(1)) {
+            val f = File(k.path)
+            val o = withContext(Dispatchers.IO) {
+                if (SourceKey.of(f) != k) null else Sources.open(f, app.meta, isCancelled = { false }) as? Opened.Ok
+            }
+            if (o == null) {
+                app.messages.show("${f.name} changed or is gone: the cut starts over")
+                return
+            }
+            editor.append(o.source, o.table)
+        }
+        editor.restore(draft)
+    }
+
+    /** Appends another file to the cut being edited (todo §13.1, step 6). Same kind only: videos with videos. */
+    fun append(path: String): Job? = startAppend(path, null)
+
+    /** [append] for a file without a path: a cache copy, as in [openCopy]. */
+    fun appendCopy(uri: Uri): Job? = startAppend(null, uri)
+
+    private fun startAppend(path: String?, copyOf: Uri?): Job? {
+        val editor = (screen as? Screen.Editing)?.editor ?: return null
+        return app.appScope.launch {
+            var copy: File? = null
+            val o = try {
+                withContext(Dispatchers.IO) {
+                    val file = if (copyOf != null) Paths.copyToCache(app, copyOf, { false }, {}).also { copy = it } else File(path!!)
+                    Sources.open(file, app.meta, isCancelled = { false })
+                }
+            } catch (e: IOException) {
+                Log.w(TAG, "Can't copy $copyOf", e)
+                app.messages.show("Can't read this file: ${e.message ?: e.javaClass.simpleName}")
+                return@launch
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Can't copy $copyOf", e)
+                app.messages.show("The other app no longer lets this file be read")
+                return@launch
+            }
+            val c = copy
+            val first = editor.sources.first()
+            val refused = when {
+                (screen as? Screen.Editing)?.editor !== editor -> ""
+                o is Opened.Unsupported -> o.message
+                o is Opened.Ok && (o.source is Source.Video) != editor.isVideo ->
+                    "Only videos can be joined with videos, and animations with animations"
+                o is Opened.Ok && first is Source.Animated && (o.source as Source.Animated).info.kind != first.info.kind ->
+                    "An animation can only be joined with one of the same format"
+                else -> null
+            }
+            if (refused != null) {
+                dropCopy(c)
+                if (refused.isNotEmpty()) app.messages.show(refused)
+                return@launch
+            }
+            if (o is Opened.Ok) {
+                if (c != null) copies.add(c)
+                editor.append(o.source, o.table)
+                appended?.invoke()
+            }
+        }
+    }
+
+    /** Set by the editor screen: the preview adds the new file. */
+    var appended: (() -> Unit)? = null
+
+    fun closeEditor(keepDraft: Boolean = true) {
+        val e = (screen as? Screen.Editing)?.editor ?: return
+        val saved = if (keepDraft) e.saveDraftNow() else null
+        e.close()
+        screen = Screen.Home
+        refreshDrafts(after = saved)
+        if (copies.isNotEmpty()) {
+            val gone = copies.toList()
+            copies.clear()
+            app.appScope.launch {
+                app.saves.awaitUnused(gone)
+                withContext(Dispatchers.IO) { gone.forEach { Paths.deleteCopy(app, it) } }
+            }
+        }
+    }
+
+    fun cancelOpening() {
+        openJob?.cancel()
+        screen = Screen.Home
+    }
+}
