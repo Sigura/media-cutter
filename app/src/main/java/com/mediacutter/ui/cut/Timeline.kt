@@ -314,7 +314,8 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                 if (x >= -80f) {
                     drawLine(TlColors.tick, Offset(x, rulerPx * 0.45f), Offset(x, rulerPx), 1f)
                     val label = Ruler.format(editor.table(s.source).timeUs(f), millis = step < editor.table(s.source).fps) + " · " + (f + 1)
-                    drawText(measurer, label, Offset(x + 3f, 1f), labelStyle)
+                    // Measured unconstrained: drawText(measurer, ...) derives maxWidth from size.width - x and throws once x passes the right edge.
+                    clipRect { drawText(measurer.measure(label, labelStyle), topLeft = Offset(x + 3f, 1f)) }
                 }
                 f += step
             }
