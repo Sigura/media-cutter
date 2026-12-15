@@ -44,6 +44,7 @@
 | Analysis runs in the background with progress, cached per file; videos over 10 minutes wait for *Find scenes* | ✅ |
 | Scenes grid (panel or sheet): tiles with first / middle / last frame, tap removes, long press loops, *Select* for several | ✅ |
 | *Remove all static*, *Remove all blank* | ✅ |
+| *Dataset clips*: fixed windows (121 frames at 24 fps) between cuts, static ones and leftovers removed, at most 3 per file | ◐ not checked on a device |
 
 ### Saving
 
@@ -56,6 +57,7 @@
 | Video, *No quality loss*: cuts move to keyframes and the streams are copied; when that isn't possible the app says so and offers *Exact* | ◐ not checked on a device |
 | GIF, WebP and APNG writers: kept frames copied byte for byte, the frame after a cut composed into a full frame | ◐ output not checked in browsers and the Android decoder |
 | *Smooth seams of duplicated blocks* (animations): the picture difference across a jump next to a copy is faded over up to 8 frames each side | ◐ output not checked on a device |
+| *Smooth seams* for videos saved *Exact*: a GL effect per clip | ◐ not checked on a device (orientation of the difference, rotated videos, frame times per clip) |
 | *Each kept block as its own file* (`name.cut-01.ext`, …) | ✅ |
 | *Replace original*: the original goes to the trash for 7 days, with *Undo*, and *Restore* on the home screen | ✅ |
 | Saves run in a foreground service with a progress notification and *Cancel*; the screen stays on while the app is in front | ◐ not checked on a device |

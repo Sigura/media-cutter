@@ -15,7 +15,7 @@ From top to bottom: the file name with *Find scenes* (or the analysis progress) 
 - **Timeline.** The filmstrip scrolls under a playhead fixed in the centre. Drag to scrub; tap a block to select it, double tap to remove or restore it. Drag near an edge of the selected block to move that edge, or long press near any boundary and drag it; it snaps to scene boundaries, the playhead and keyframes. Pinch to zoom. With a mouse: the wheel steps, `Ctrl` + wheel zooms, hovering shows the time under the pointer, and a right click opens that block's menu.
 - **Transport.** Frame back / forward (hold to repeat), *Play* / *Pause*, *Play result* (skips removed blocks), *Loop the selected block*, and the time and frame number. *Pause* stops whichever playback is running. At the end of the cut, *Play* and *Play result* start over from the beginning.
 - **Action bar.** *Split*, *Remove* / *Restore*, *Remove before*, *Remove after*, *Undo*, *Redo*, and ⋮.
-- **⋮ menu.** *Save…*, *Mark in*, *Mark out*, *Remove range*, *Merge with next*, *Move block earlier* / *later*, *Duplicate block*, *Append file…*, *Remove all static*, *Remove all blank*, *Find scenes*, *Settings…*, *No quality loss* (videos) and *Hide removed*.
+- **⋮ menu.** *Save…*, *Mark in*, *Mark out*, *Remove range*, *Merge with next*, *Move block earlier* / *later*, *Duplicate block*, *Append file…*, *Remove all static*, *Remove all blank*, *Find scenes*, *Dataset clips…* (videos), *Settings…*, *No quality loss* (videos) and *Hide removed*.
 
 Removed blocks stay on the timeline, dimmed; *Hide removed* shrinks them to stubs so the strip shows the result. *Duplicate block* puts a copy of the selected block right after it, for example to play a stretch twice; the copy is a block like any other.
 
@@ -24,6 +24,10 @@ Removed blocks stay on the timeline, dimmed; *Hide removed* shrinks them to stub
 The app looks for scene changes in the background and splits the cut at them. Blank stretches (nearly black or white) and static ones get a badge, and a group longer than *Longest group* (5 s by default) is divided evenly; static and blank groups stay whole. A group shorter than *Shortest group* (off by default) joins the neighbour it differs from least. Videos longer than 10 minutes are analysed only when you tap *Find scenes*. Changing these settings regroups at once; boundaries you placed yourself never move.
 
 *Scenes* shows the blocks as tiles (first, middle and last frame, length, badge): in a panel beside or under the preview on large screens, in a sheet over the preview on phones. Tap a tile to remove or restore it, long press to play it in a loop, tap its time to jump the timeline there, and drag its handle to move the block. *Select* removes or restores several at once; *All* / *None* picks every block or clears the pick.
+
+### Dataset clips
+
+*Dataset clips…* in ⋮ turns a video into fixed-length training clips, picked the way `make_clips.py` picks them. Between scene cuts and black or white frames, windows of 121 frames at 24 fps (5.04 s) are packed from the start of each stretch. What is left over, stretches shorter than a window, and windows where almost nothing moves (median frame difference under 0.4) are removed. At most 3 windows per file are kept, evenly spread. *Frames* (in steps of 8, since the model wants 8k + 1) and *Per file* (*All*, or a number) are in the dialog; *Apply* replaces the cut, and *Undo* brings the old one back. Windows go by time, so a 30 fps video gives 151-frame windows that are 121 frames once resampled to 24 fps. The whole file must be analysed first (*Find scenes*). Then save with *Each kept block as its own file*.
 
 ### Settings
 
@@ -79,7 +83,7 @@ The D-pad steps frames (`←` / `→`) and jumps between boundaries (`↑` / `�
 - **No quality loss** (videos): the streams are copied, so each kept part starts at the first keyframe inside it and ends at its last frame (with B-frames, before its last keyframe). Cuts only move inward: up to one keyframe interval (often 1–2 s) of kept video can go, nothing removed comes back. If the video can't be cut that way, the app says so and offers *Exact*.
 - **Each kept block as its own file**: one file per kept block, `name.cut-01.ext`, `name.cut-02.ext`, ….
 - **Without sound** (videos with sound): the result has no sound track. When a save fails on sound the device can't decode (AC-3, DTS, …), the message offers *Save without sound*.
-- **Smooth seams of duplicated blocks** (animations, on by default): shown when the cut jumps into or out of a duplicated block. Up to 8 frames on each side of such a jump are shifted towards each other so the two ends meet in the middle instead of jumping. A jump whose two end frames differ a lot (a mean of 20 or more on 0–255) is left as it is, and so are other cuts and the loop back to the first frame.
+- **Smooth seams of duplicated blocks** (animations, and videos saved *Exact*; on by default): shown when the cut jumps into or out of a duplicated block. Up to 8 frames on each side of such a jump are shifted towards each other so the two ends meet in the middle instead of jumping. A jump whose two end frames differ a lot (a mean of 20 or more on 0–255) is left as it is, and so are other cuts and the loop back to the first frame.
 - **Replace original**: the original goes to the trash for 7 days; the message after the save has *Undo*, and the home screen has *Restore*.
 
 Animations are saved in their own format: GIF as GIF, WebP as WebP, APNG as APNG. Kept frames are copied as they are; only the frame after each cut is redrawn.

@@ -61,6 +61,8 @@ Left:
 - Long press near a boundary on the timeline grabs it (haptic), and a drag then moves it; a long press away from any boundary does nothing.
 - *Duplicate block*: stepping, *Split*, *Remove before / after* and *Play* in the second copy act on it, not on the first.
 - *Smooth seams* output in GIF, WebP and APNG: the jump into a copy meets in the middle, the file plays in a browser.
+- *Smooth seams* in a video saved *Exact*: the difference is not upside down or mirrored (the shader flips the bitmap rows), it lines up on a rotated phone video (the retriever's picture is assumed rotated for display and is turned back), and the faded frames are the ones next to the seam (frames matched by time from each clip's first frame).
+- *Dataset clips* on a real file: the windows' frame counts after the script resamples to 24 fps, and the static ones removed.
 
 ## 14. Fixes from the code review (2026-12-14)
 
@@ -129,7 +131,7 @@ Still open from the earlier review, not asked for: scenes picks stored as block 
 
 ### 14.2 Status (2026-12-15, PR #2)
 
-Since PR #1, one commit each; `tools/pure-tests.sh` (89 tests), `tools/typecheck/run.sh` (0 errors) and the Gradle build pass after each. None of it has run on a device (checks in §13.3).
+Since PR #1, one commit each; `tools/pure-tests.sh` (96 tests), `tools/typecheck/run.sh` (0 errors) and the Gradle build pass after each. None of it has run on a device (checks in §13.3).
 
 | Item | Result |
 | --- | --- |
@@ -140,5 +142,6 @@ Since PR #1, one commit each; `tools/pure-tests.sh` (89 tests), `tools/typecheck
 | *Auto* for Longest and Shortest group | Done (`Scenes.auto`: 2 × median shot length in 2–30 s, at most 200 blocks; median / 4, off under 0.3 s) |
 | Long press near a timeline boundary grabs it | Done (`TimelineLayout.boundaryNear`) |
 | *Duplicate block* | Done (`Cut.duplicate`, `Cut.indexOf(p, hint)`, `Cut.keys`) |
-| *Smooth seams* of duplicated blocks | Done for GIF, WebP and APNG (`Seams`, `FadedCanvases`). Not for video: it needs a custom Media3 effect that sees the frames across the seam; the best-cut search (±4 frames) and the cross-fade for far-apart ends are not done either |
+| *Smooth seams* of duplicated blocks | Done for GIF, WebP and APNG (`Seams`, `FadedCanvases`) and for *Exact* video saves (`SeamEffect`, a GL effect per clip). Not done: the best-cut search (±4 frames), the cross-fade for far-apart ends, HDR output |
+| *Dataset clips* | Done (`DatasetClips`): windows of 121 frames at 24 fps by time, static ones and leftovers removed, at most 3 per file |
 
