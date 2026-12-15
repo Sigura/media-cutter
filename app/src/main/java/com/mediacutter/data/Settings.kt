@@ -14,6 +14,8 @@ data class CutSettings(
     val sensitivity: Float = 0.5f,
     /** Longest group in seconds; 0 = off. */
     val limitSec: Double = 5.0,
+    /** Shortest group in seconds; 0 = off. */
+    val minSec: Double = 0.0,
     val hideRemoved: Boolean = false,
     val saveMode: SaveMode = SaveMode.EXACT,
     /** Bitrate of an *Exact* save against the source's. */
@@ -27,6 +29,7 @@ class Settings(context: Context) {
         CutSettings(
             sensitivity = prefs.getFloat("sensitivity", 0.5f),
             limitSec = prefs.getFloat("limitSec", 5f).toDouble(),
+            minSec = prefs.getFloat("minSec", 0f).toDouble(),
             hideRemoved = prefs.getBoolean("hideRemoved", false),
             saveMode = if (prefs.getString("saveMode", null) == SaveMode.KEYFRAMES.name) SaveMode.KEYFRAMES else SaveMode.EXACT,
             quality = Quality.entries.firstOrNull { it.name == prefs.getString("quality", null) } ?: Quality.SAME,
@@ -40,6 +43,7 @@ class Settings(context: Context) {
         prefs.edit()
             .putFloat("sensitivity", s.sensitivity)
             .putFloat("limitSec", s.limitSec.toFloat())
+            .putFloat("minSec", s.minSec.toFloat())
             .putBoolean("hideRemoved", s.hideRemoved)
             .putString("saveMode", s.saveMode.name)
             .putString("quality", s.quality.name)

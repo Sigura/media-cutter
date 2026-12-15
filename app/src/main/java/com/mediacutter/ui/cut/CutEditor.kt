@@ -281,13 +281,13 @@ class CutEditor(
 
     // ------------------------------------------------------------------ scenes
 
-    fun params() = SceneParams(settings.sensitivity, settings.limitSec)
+    fun params() = SceneParams(settings.sensitivity, settings.limitSec, settings.minSec)
 
     fun updateSettings(f: (CutSettings) -> CutSettings) {
         val old = settings
         settings = f(settings)
         onSettings(f)
-        if (old.sensitivity != settings.sensitivity || old.limitSec != settings.limitSec) {
+        if (old.sensitivity != settings.sensitivity || old.limitSec != settings.limitSec || old.minSec != settings.minSec) {
             for (s in sources.indices) regroup(s)
         }
         if (old.saveMode != settings.saveMode || old.quality != settings.quality) version++

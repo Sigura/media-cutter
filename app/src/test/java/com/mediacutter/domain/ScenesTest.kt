@@ -32,6 +32,14 @@ class ScenesTest {
     }
 
     @Test
+    fun nearestSliderPosition() {
+        assertEquals(0, SceneParams.nearest(SceneParams.LONGEST, 0.0))
+        assertEquals(SceneParams.LONGEST.indexOf(5.0), SceneParams.nearest(SceneParams.LONGEST, 5.4))
+        assertEquals(SceneParams.SHORTEST.indexOf(0.75), SceneParams.nearest(SceneParams.SHORTEST, 0.8))
+        assertEquals(SceneParams.LONGEST.size - 1, SceneParams.nearest(SceneParams.LONGEST, 500.0))
+    }
+
+    @Test
     fun hardCut() {
         val (d, m) = flat(100)
         d[49] = 40f // between frames 49 and 50

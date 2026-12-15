@@ -21,8 +21,14 @@ data class SceneParams(
     val factor: Float get() = 2.0.pow(((0.5f - sensitivity.coerceIn(0f, 1f)) * 2).toDouble()).toFloat()
 
     companion object {
-        /** The *Longest group* choices: off, 3, 5, 10 s. */
-        val LIMITS = listOf(0.0, 3.0, 5.0, 10.0)
+        /** Slider positions of *Longest group* in seconds, 0 = off. */
+        val LONGEST = listOf(0.0, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0, 15.0, 20.0, 25.0, 30.0, 45.0, 60.0)
+
+        /** Slider positions of *Shortest group* in seconds, 0 = off. */
+        val SHORTEST = listOf(0.0, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0)
+
+        /** Index of the position in [steps] nearest to [sec]. */
+        fun nearest(steps: List<Double>, sec: Double): Int = steps.indices.minBy { kotlin.math.abs(steps[it] - sec) }
     }
 }
 
