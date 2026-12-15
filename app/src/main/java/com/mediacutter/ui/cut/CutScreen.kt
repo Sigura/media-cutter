@@ -388,6 +388,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }()
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }()
                 item("Duplicate block") { editor.duplicateSelected() }()
+                item("Best loop", editor.loopFit?.running != true) { editor.bestLoop() }()
                 item("Append file…") { actions.append() }()
                 HorizontalDivider()
                 item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
@@ -415,6 +416,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
             }
         }
     }
+    editor.loopFit?.let { LoopFitDialog(it, onClose = editor::closeLoopFit) }
     if (dataset) {
         DatasetDialog(editor, onSave = {
             dataset = false
@@ -492,5 +494,16 @@ private fun DatasetDialog(editor: CutEditor, onSave: () -> Unit, onDismiss: () -
                 )
             }
         },
+    )
+}
+
+/** *Best loop*: searching, with Cancel, then what it changed. */
+@Composable
+private fun LoopFitDialog(state: LoopFitState, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        confirmButton = { TextButton(onClick = onClose) { Text(if (state.running) "Cancel" else "OK") } },
+        title = { Text("Best loop") },
+        text = { Text(state.text, fontSize = 13.sp) },
     )
 }

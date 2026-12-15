@@ -44,6 +44,7 @@
 | Analysis runs in the background with progress, cached per file; videos over 10 minutes wait for *Find scenes* | ✅ |
 | Scenes grid (panel or sheet): tiles with first / middle / last frame, tap removes, long press loops, *Select* for several | ✅ |
 | Scenes grid *Select*: *Split…* into equal parts, *Unite* picked neighbours | ◐ not checked on a device |
+| *Best loop*: the selected block's borders move to where its end jumps back to its start most smoothly | ◐ not checked on a device |
 | *Remove all static*, *Remove all blank* | ✅ |
 | *Dataset clips*: fixed windows (121 frames at 24 fps) between cuts, static ones and leftovers removed, at most 3 per file | ◐ not checked on a device |
 

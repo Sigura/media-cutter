@@ -211,4 +211,18 @@ class CutTest {
         assertSame(m, m.merge(setOf(0, 1)))
         assertEquals(listOf(Triple(0, 29, false), Triple(80, 99, false), Triple(30, 79, false)), ranges(m.merge(setOf(2, 3))))
     }
+
+    @Test
+    fun refitMovesCopiesAndNeighbours() {
+        // [0..29][30..59][30..59 copy][60..99]: the block goes on from the first, its copy into the last.
+        val c = Cut.whole(0, 100).split(p(30)).split(p(60)).duplicate(1)
+        assertEquals(1 to 98, c.refitBounds(1))
+        val r = c.refit(1, 33, 55)
+        assertEquals(listOf(Triple(0, 32, false), Triple(33, 55, false), Triple(33, 55, false), Triple(56, 99, false)), ranges(r))
+        assertEquals(listOf(BoundaryKind.START, BoundaryKind.USER, BoundaryKind.USER, BoundaryKind.USER), r.segments.map { it.boundary })
+        assertSame(c, c.refit(1, 0, 55))
+        assertSame(c, c.refit(1, 30, 59))
+        // Without neighbours going on, the block just takes other frames of its source.
+        assertEquals(listOf(Triple(10, 90, false)), ranges(Cut.whole(0, 100).refit(0, 10, 90)))
+    }
 }

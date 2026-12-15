@@ -25,6 +25,7 @@ import com.mediacutter.domain.ExportPlan
 import com.mediacutter.domain.FramePos
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.GroupLabel
+import com.mediacutter.domain.LoopFit
 import com.mediacutter.domain.SceneGroup
 import com.mediacutter.domain.SceneParams
 import com.mediacutter.domain.Scenes
@@ -37,6 +38,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+
+/** *Best loop* searching ([running]) or its outcome, for the screen's dialog. */
+data class LoopFitState(val running: Boolean, val text: String)
+
+/** *Best loop* looks this far from each border; in *No quality loss*, at this many keyframes per border. */
+private const val LOOP_REACH_US = 1_000_000L
+private const val LOOP_MAX_FRAMES = 60
+private const val LOOP_KEYFRAMES = 5
 
 /** Analysis of one source: how far it got, and whether it waits for *Find scenes*. */
 data class AnalysisState(val running: Boolean = false, val waiting: Boolean = false, val failed: String? = null)
@@ -210,6 +219,95 @@ class CutEditor(
         val i = selected.takeIf { it >= 0 } ?: currentIndex
         apply(cut.duplicate(i))
         select(i + 1)
+    }
+
+    /** *Best loop*: searching or its outcome; null when the dialog is closed. */
+    var loopFit by mutableStateOf<LoopFitState?>(null)
+        private set
+    private var loopFitJob: Job? = null
+
+    /**
+     * *Best loop* for the selected block (or the one under the playhead): moves its borders, and its
+     * copies', within about a second to where the jump from its end back to its start is smallest
+     * In *No quality loss* both borders stay on keyframes.
+     */
+    fun bestLoop() {
+        val i = selected.takeIf { it >= 0 } ?: currentIndex
+        val before = cut
+        val s = before[i]
+        val src = sources[s.source]
+        val t = table(s.source)
+        val (lo, hiBound) = before.refitBounds(i)
+        val hi = minOf(hiBound, t.count - 1)
+        val kf = keyframeMode
+        val firsts: List<Int>
+        val lasts: List<Int>
+        if (kf) {
+            firsts = (lo..hi).filter { t.keyframes[it] }.sortedBy { kotlin.math.abs(it - s.first) }.take(LOOP_KEYFRAMES)
+            lasts = (lo..hi).filter { it == t.count - 1 || t.keyframes[it + 1] }.sortedBy { kotlin.math.abs(it - s.last) }.take(LOOP_KEYFRAMES)
+        } else {
+            val reach = (t.count * LOOP_REACH_US.toDouble() / t.endUs.coerceAtLeast(1)).toInt().coerceIn(2, LOOP_MAX_FRAMES)
+            firsts = (s.first - reach..s.first + reach).filter { it in lo..hi }
+            lasts = (s.last - reach..s.last + reach).filter { it in lo..hi }
+        }
+        loopFitJob?.cancel()
+        if (firsts.isEmpty() || lasts.isEmpty()) {
+            loopFit = LoopFitState(false, "No borders nearby can move.")
+            return
+        }
+        val minFrames = (s.frames / 2).coerceAtLeast(1)
+        val r = LoopFit.REACH
+        // Frames around the candidate starts, and around the frames after the candidate ends.
+        val spans = listOf(firsts.min() - r..firsts.max() + r, lasts.min() + 1 - r..lasts.max() + 1 + r)
+            .map { it.first.coerceAtLeast(0)..it.last.coerceAtMost(t.count - 1) }
+            .sortedBy { it.first }
+            .fold(listOf<IntRange>()) { acc, x ->
+                val p = acc.lastOrNull()
+                if (p != null && x.first <= p.last + 1) acc.dropLast(1) + listOf(p.first..maxOf(p.last, x.last)) else acc + listOf(x)
+            }
+        loopFit = LoopFitState(true, "Finding the best loop…")
+        loopFitJob = scope.launch {
+            val job = coroutineContext[Job]
+            // A search cancelled by a newer one leaves the dialog to it.
+            fun show(state: LoopFitState?) {
+                if (loopFitJob === job) loopFit = state
+            }
+            try {
+                val fit = withContext(Dispatchers.Default) {
+                    val greys = HashMap<Int, ByteArray>()
+                    for (span in spans) {
+                        Sources.greys(src, t, span.first, span.last + 1, isCancelled = { job?.isActive != true }) { f, g -> greys[f] = g.copyOf() }
+                    }
+                    LoopFit.best(s.first, s.last, firsts, lasts, minFrames) { greys[it] }
+                }
+                show(LoopFitState(false, loopFitText(before, i, s, fit)))
+            } catch (e: InterruptedException) {
+                show(null)
+            } catch (e: IOException) {
+                Log.w(TAG, "Best loop of ${src.path} stopped", e)
+                show(LoopFitState(false, "Can't decode the frames: ${e.message}"))
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Best loop of ${src.path} stopped", e)
+                show(LoopFitState(false, "The decoder stopped: ${e.message}"))
+            }
+        }
+    }
+
+    private fun loopFitText(before: Cut, i: Int, s: Segment, fit: LoopFit.Fit?): String {
+        if (cut !== before) return "The cut changed while searching; try again."
+        if (fit == null) return "No borders nearby leave the block at least half its length."
+        val diff = "Seam difference ${"%.1f".format(fit.was)} → ${"%.1f".format(fit.cost)} (mean grey, 0–255)."
+        if (fit.first == s.first && fit.last == s.last) return "The borders already loop best. $diff"
+        apply(cut.refit(i, fit.first, fit.last))
+        select(i)
+        fun moved(d: Int) = if (d == 0) "stays" else "moves ${if (d > 0) "+" else "−"}${kotlin.math.abs(d)} frames"
+        return "Start ${moved(fit.first - s.first)}, end ${moved(fit.last - s.last)}. $diff Undo puts them back."
+    }
+
+    fun closeLoopFit() {
+        loopFitJob?.cancel()
+        loopFitJob = null
+        loopFit = null
     }
 
     fun undo() {

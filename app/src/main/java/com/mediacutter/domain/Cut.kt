@@ -179,6 +179,46 @@ class Cut(val segments: List<Segment>) {
         return if (out.size == segments.size) this else Cut(out)
     }
 
+    /** Segment [i] and its copies: segments of the same frames. */
+    private fun copiesOf(i: Int): List<Int> {
+        val s = segments[i]
+        return segments.indices.filter { segments[it].source == s.source && segments[it].first == s.first && segments[it].last == s.last }
+    }
+
+    /**
+     * How far [refit] can move segment [i]: the lowest first and highest last frame that leave a
+     * frame to each neighbour going on in the source, of [i] and of its copies. No such neighbour
+     * after gives [Int.MAX_VALUE].
+     */
+    fun refitBounds(i: Int): Pair<Int, Int> {
+        var lo = 0
+        var hi = Int.MAX_VALUE
+        for (j in copiesOf(i)) {
+            if (movable(j)) lo = maxOf(lo, segments[j - 1].first + 1)
+            if (movable(j + 1)) hi = minOf(hi, segments[j + 1].last - 1)
+        }
+        return lo to hi
+    }
+
+    /**
+     * Gives segment [i] and its copies frames [first]..[last]; neighbours going on in the source
+     * give or take the frames, so nothing is lost or shown twice. The moved boundaries are the user's.
+     */
+    fun refit(i: Int, first: Int, last: Int): Cut {
+        if (i !in segments.indices || first > last) return this
+        val (lo, hi) = refitBounds(i)
+        val s = segments[i]
+        if (first < lo || last > hi || (first == s.first && last == s.last)) return this
+        val l = segments.toMutableList()
+        for (j in copiesOf(i)) {
+            val before = movable(j)
+            if (before) l[j - 1] = l[j - 1].copy(last = first - 1)
+            if (movable(j + 1)) l[j + 1] = l[j + 1].copy(first = last + 1, boundary = BoundaryKind.USER)
+            l[j] = l[j].copy(first = first, last = last, boundary = if (before) BoundaryKind.USER else l[j].boundary)
+        }
+        return Cut(l)
+    }
+
     /** A copy of segment [i] right after it, starting with a user boundary. */
     fun duplicate(i: Int): Cut =
         if (i !in segments.indices) this else replace(i, i, listOf(segments[i], segments[i].copy(boundary = BoundaryKind.USER)))

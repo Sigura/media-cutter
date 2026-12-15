@@ -100,7 +100,7 @@ class VideoFrames(private val path: String) {
      * Decodes frames from [from] on and reports `diff` / `mean` of each through [chunk] about four
      * times a second: `chunk(first, diffs, means, analysedUpTo)`. Frames the decoder skips get the
      * picture after them, frames after the decoder's last picture repeat it. Stops at [until]
-     * (exclusive).
+     * (exclusive). [onGrey] gets each frame's grey picture (a reused buffer), from [from] - 1 on.
      */
     fun analyse(
         table: FrameTable,
@@ -108,6 +108,7 @@ class VideoFrames(private val path: String) {
         until: Int = table.count,
         isCancelled: () -> Boolean,
         chunk: (Int, FloatArray, FloatArray, Int) -> Unit,
+        onGrey: ((Int, ByteArray) -> Unit)? = null,
     ) {
         // diff[from - 1] needs the picture of from - 1 again.
         val start = (from - 1).coerceAtLeast(0)
@@ -185,6 +186,7 @@ class VideoFrames(private val path: String) {
                         while (next <= idx && next < until) {
                             if (next > start) diffs[next - 1 - start] = prev?.let { Grey.diff(it, grey) } ?: 0f
                             means[next - start] = m
+                            onGrey?.invoke(next, grey)
                             grey.copyInto(prev ?: ByteArray(grey.size).also { prev = it })
                             next++
                         }
@@ -202,6 +204,7 @@ class VideoFrames(private val path: String) {
                 while (next < until) {
                     if (next > start) diffs[next - 1 - start] = 0f
                     means[next - start] = m
+                    onGrey?.invoke(next, last)
                     next++
                 }
             }
