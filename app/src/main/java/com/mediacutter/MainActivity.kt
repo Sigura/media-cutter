@@ -68,10 +68,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.window.layout.FoldingFeature
 import androidx.window.layout.WindowInfoTracker
+import com.mediacutter.data.CrashHandler
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.ui.AppState
+import com.mediacutter.ui.CrashActivity
 import com.mediacutter.ui.Desktop
 import com.mediacutter.ui.Screen
 import com.mediacutter.ui.cut.CutActions
@@ -94,6 +96,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A crash whose screen couldn't open (the app was in the background): show it now.
+        if (CrashHandler.hasPending(this)) {
+            startActivity(Intent(this, CrashActivity::class.java))
+            finish()
+            return
+        }
         enableEdgeToEdge()
         hasAccess = storageAccess()
         app.state.refreshDrafts()

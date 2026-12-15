@@ -96,6 +96,13 @@
             </intent-filter>
         </activity>
 
+        <!-- Crash screen (from Media Viewer): its own process, so it opens even when the app can't start. -->
+        <activity
+            android:name=".ui.CrashActivity"
+            android:exported="false"
+            android:process=":crash"
+            android:theme="@style/Theme.MediaCutter" />
+
         <!-- A saved cut handed back to the app that asked for an edit, when MediaStore has no URI for it. -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -2,6 +2,7 @@ package com.mediacutter
 
 import android.app.Application
 import android.os.StrictMode
+import com.mediacutter.data.CrashHandler
 import com.mediacutter.data.Messages
 import com.mediacutter.data.Settings
 import com.mediacutter.data.fs.Drafts
@@ -33,6 +34,9 @@ class MediaCutterApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The crash screen's own process needs nothing else.
+        if (CrashHandler.isCrashProcess(this)) return
+        CrashHandler.install(this)
         val started = System.currentTimeMillis()
         appScope.launch(Dispatchers.IO) {
             trash

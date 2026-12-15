@@ -65,4 +65,5 @@
 | Tall tablet: scenes panel under the preview | ✅ |
 | Foldable half open (tabletop): preview above the hinge, controls below | ◐ not checked on a device |
 | Keyboard shortcuts; mouse wheel zoom and scroll, hover time and right-click block menu on the timeline | ✅ |
+| Crash screen (from Media Viewer): the report, *Reset settings and clear cache*, *Clear cache only*, *Restart*, *Copy details* | ✅ |
 | Android TV: launcher banner, D-pad, long press on the centre key or the Menu key opens ⋮, focus rings | ◐ focus after ⋮ and dialogs not checked |

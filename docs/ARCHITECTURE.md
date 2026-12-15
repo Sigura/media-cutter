@@ -13,7 +13,8 @@ Package `com.mediacutter`, one activity, Jetpack Compose, Media3 1.7.1. No DI fr
 | `data/anim/` | Animated containers in pure Kotlin: `GifCodec`, `GifIndex`, `WebpAnim`, `ApngAnim` (readers) and `GifWriter`, `WebpWriter`, `ApngWriter` |
 | `data/save/` | `Saves`: video saves through Media3 Transformer, animated saves through the writers; `SaveService` (foreground service while saves run) |
 | `data/fs/`, `data/meta/` | `Paths` (URI to path, cache copies, media scan), `FileTypes`, `Drafts`, `Trash`, `MetaStore` (frame table cache) |
-| `ui/`, `ui/cut/` | `AppState` (navigation, the open editor), `CutEditor` (editor state), `CutScreen`, `Timeline`, `Preview`, `ScenesView`, `SaveDialog` |
+| `data/` | `CrashHandler` (from Media Viewer: an uncaught exception's report goes to a file and `CrashActivity` opens in its own `:crash` process), `Settings`, `Messages` |
+| `ui/`, `ui/cut/` | `CrashActivity`, `AppState` (navigation, the open editor), `CutEditor` (editor state), `CutScreen`, `Timeline`, `Preview`, `ScenesView`, `SaveDialog` |
 
 ## The cut
 
