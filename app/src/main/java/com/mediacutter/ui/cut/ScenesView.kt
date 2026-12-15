@@ -129,11 +129,13 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                 TextButton(onClick = { selecting = true }) { Text("Select") }
             }
         }
+        val keys = remember(cut) { cut.keys() }
         LazyVerticalGrid(
             GridCells.Adaptive(150.dp), state = grid, modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(cut.segments, key = { _, s -> "${s.source}:${s.first}" }) { i, s ->
+            itemsIndexed(cut.segments, key = { i, _ -> keys[i] }) { i, s ->
+                val key = keys[i]
                 val on = if (selecting) i in picked else i == editor.selected
                 val dragged = i == dragFrom
                 Column(
@@ -174,7 +176,7 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                             color = Color(0xFF4FC3F7), fontSize = 12.sp, textDecoration = TextDecoration.Underline,
                             modifier = Modifier.clickable {
                                 preview.stopPlaying()
-                                editor.seek(FramePos(s.source, s.first))
+                                editor.seek(FramePos(s.source, s.first), i)
                                 editor.select(i)
                                 onJump()
                             },
@@ -183,10 +185,10 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                         if (cut.size > 1 && !selecting) {
                             Icon(
                                 Icons.Rounded.DragIndicator, "Drag to move", tint = Color(0xFFB0BAC5),
-                                modifier = Modifier.pointerInput(s.source, s.first) {
+                                modifier = Modifier.pointerInput(key) {
                                     detectDragGestures(
                                         onDragStart = {
-                                            dragFrom = editor.cut.indexOf(FramePos(s.source, s.first))
+                                            dragFrom = editor.cut.keys().indexOf(key)
                                             dropAt = dragFrom
                                             dragBy = Offset.Zero
                                         },

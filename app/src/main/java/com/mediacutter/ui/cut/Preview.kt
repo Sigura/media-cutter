@@ -209,16 +209,16 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
         val atEnd = editor.current.frame >= cut[i].last && cut.nextPlayed(i, skipRemoved = result) < 0
         if (m == PlayMode.ALL && atEnd) {
             i = 0
-            editor.seek(FramePos(cut[0].source, cut[0].first))
+            editor.seek(FramePos(cut[0].source, cut[0].first), 0)
         }
         if (result) {
             i = (if (atEnd) -1 else cut.keptFrom(i)).takeIf { it >= 0 } ?: cut.keptFrom(0)
             if (i < 0) return
-            if (atEnd || i != editor.currentIndex) editor.seek(FramePos(cut[i].source, cut[i].first))
+            if (atEnd || i != editor.currentIndex) editor.seek(FramePos(cut[i].source, cut[i].first), i)
         }
         if (m == PlayMode.LOOP) {
             i = editor.selected.takeIf { it >= 0 } ?: i
-            editor.seek(FramePos(cut[i].source, cut[i].first))
+            editor.seek(FramePos(cut[i].source, cut[i].first), i)
         }
         playing = true
         val pl = player
@@ -258,13 +258,13 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
             val f = editor.table(src).frameAt(pl.currentPosition * 1000)
             val ended = pl.playbackState == Player.STATE_ENDED
             if (src == seg.source && f in seg.first..seg.last && !ended) {
-                editor.seek(FramePos(src, f))
+                editor.seek(FramePos(src, f), block)
                 continue
             }
             // Past the block: go on with the next one, seeking unless it follows in the file.
             val next = nextBlock(block, loopBlock)
             if (next < 0) {
-                editor.seek(FramePos(seg.source, seg.last))
+                editor.seek(FramePos(seg.source, seg.last), block)
                 break
             }
             val n = cut[next]
@@ -273,7 +273,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
                 pl.seekTo(n.source, midMs(FramePos(n.source, n.first)))
                 if (ended) pl.play()
             }
-            editor.seek(FramePos(n.source, n.first))
+            editor.seek(FramePos(n.source, n.first), next)
         }
         stopPlaying()
     }
@@ -286,7 +286,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
             val t0 = SystemClock.uptimeMillis()
             val img = withContext(animThread) { decodeAnim(p) } ?: break
             animFrame = img
-            editor.seek(p)
+            editor.seek(p, block)
             val delayMs = (editor.table(p.source).spanUs(p.frame, p.frame) / 1000).coerceAtLeast(20)
             val cut = editor.cut
             if (block >= cut.size) break

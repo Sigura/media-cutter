@@ -44,12 +44,34 @@ class Cut(val segments: List<Segment>) {
     /** The segment holding [p], or -1. */
     fun indexOf(p: FramePos): Int = segments.indexOfFirst { p in it }
 
+    /**
+     * The segment holding [p] nearest to [hint], or -1: a duplicated block holds the same frames
+     * twice, and the hint (the index the position had) tells the copies apart, also after an edit
+     * shifted the indices by a few. A negative [hint] gives the first.
+     */
+    fun indexOf(p: FramePos, hint: Int): Int {
+        if (hint < 0) return indexOf(p)
+        var best = -1
+        for (i in segments.indices) if (p in segments[i] && (best < 0 || kotlin.math.abs(i - hint) < kotlin.math.abs(best - hint))) best = i
+        return best
+    }
+
+    /** A key per segment that stays with it through edits: its first frame, and which copy of that frame it is. */
+    fun keys(): List<String> {
+        val seen = HashMap<FramePos, Int>()
+        return segments.map { s ->
+            val p = FramePos(s.source, s.first)
+            val n = seen.merge(p, 1, Int::plus)!!
+            "${s.source}:${s.first}:$n"
+        }
+    }
+
     val keptFrames: Int get() = segments.sumOf { if (it.removed) 0 else it.frames }
     val sources: Set<Int> get() = segments.mapTo(LinkedHashSet()) { it.source }
 
-    /** Splits the segment holding [p] so that a new segment, a user boundary, starts at [p]. */
-    fun split(p: FramePos): Cut {
-        val i = indexOf(p)
+    /** Splits the segment holding [p] (the copy nearest [hint]) so that a new segment, a user boundary, starts at [p]. */
+    fun split(p: FramePos, hint: Int = -1): Cut {
+        val i = indexOf(p, hint)
         if (i < 0 || segments[i].first == p.frame) return this
         val s = segments[i]
         return replace(i, i, listOf(s.copy(last = p.frame - 1), s.copy(first = p.frame, boundary = BoundaryKind.USER)))
@@ -76,19 +98,22 @@ class Cut(val segments: List<Segment>) {
     }
 
     /** Removes everything before [p] in output order; [p] stays. */
-    fun removeBefore(p: FramePos): Cut {
-        val c = split(p)
-        val i = c.indexOf(p)
+    fun removeBefore(p: FramePos, hint: Int = -1): Cut {
+        val i0 = indexOf(p, hint)
+        if (i0 < 0) return this
+        val c = split(p, i0)
+        val i = if (c === this) i0 else i0 + 1
         if (i <= 0) return this
         val out = c.setRemoved((0 until i).toList(), true)
         return if (out.sameAs(this)) this else out
     }
 
     /** Removes everything after [p] in output order; [p] stays. */
-    fun removeAfter(p: FramePos): Cut {
-        val c = split(FramePos(p.source, p.frame + 1))
-        val i = c.indexOf(p)
-        if (i < 0 || i == c.size - 1) return this
+    fun removeAfter(p: FramePos, hint: Int = -1): Cut {
+        val i = indexOf(p, hint)
+        if (i < 0) return this
+        val c = if (p.frame < segments[i].last) split(FramePos(p.source, p.frame + 1), i) else this
+        if (i == c.size - 1) return this
         val out = c.setRemoved((i + 1 until c.size).toList(), true)
         return if (out.sameAs(this)) this else out
     }
@@ -117,6 +142,10 @@ class Cut(val segments: List<Segment>) {
         val b = segments[i + 1]
         return replace(i, i + 1, listOf(a.copy(last = b.last, label = if (a.label == b.label) a.label else GroupLabel.NONE)))
     }
+
+    /** A copy of segment [i] right after it, starting with a user boundary. */
+    fun duplicate(i: Int): Cut =
+        if (i !in segments.indices) this else replace(i, i, listOf(segments[i], segments[i].copy(boundary = BoundaryKind.USER)))
 
     /** Moves segment [from] to position [to] (an index in the result). */
     fun move(from: Int, to: Int): Cut {

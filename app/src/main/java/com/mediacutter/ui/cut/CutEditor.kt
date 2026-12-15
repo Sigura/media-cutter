@@ -84,9 +84,13 @@ class CutEditor(
     var current by mutableStateOf(FramePos(0, 0))
         private set
 
+    /** The block [current] was last placed in: which copy, when a block is duplicated. */
+    private var currentHint by mutableStateOf(-1)
+
     /** A frame inside the selected block, so the selection survives splits and merges; null = none. */
     var selectedAt by mutableStateOf<FramePos?>(null)
         private set
+    private var selectedHint by mutableStateOf(-1)
     var markIn by mutableStateOf<FramePos?>(null)
         private set
     var markOut by mutableStateOf<FramePos?>(null)
@@ -101,8 +105,8 @@ class CutEditor(
     /** *No quality loss* edits a video only at keyframes (todo §13.1). */
     val keyframeMode: Boolean get() = isVideo && settings.saveMode == SaveMode.KEYFRAMES
 
-    val selected: Int get() = selectedAt?.let { cut.indexOf(it) } ?: -1
-    val currentIndex: Int get() = cut.indexOf(current).coerceAtLeast(0)
+    val selected: Int get() = selectedAt?.let { cut.indexOf(it, selectedHint) } ?: -1
+    val currentIndex: Int get() = cut.indexOf(current, currentHint).coerceAtLeast(0)
 
     fun table(source: Int): FrameTable = tables[source]
 
@@ -124,13 +128,13 @@ class CutEditor(
 
     private fun snap(p: FramePos): FramePos = if (keyframeMode) FramePos(p.source, table(p.source).nearestKeyframe(p.frame)) else p
 
-    fun split() = apply(cut.split(snap(current)))
+    fun split() = apply(cut.split(snap(current), currentIndex))
 
     /** *Remove* / *Restore*: the selected block, or the one under the playhead. */
     fun toggleSelected() {
         val i = selected.takeIf { it >= 0 } ?: currentIndex
         apply(cut.toggle(i))
-        selectedAt = cut[i.coerceAtMost(cut.size - 1)].let { FramePos(it.source, it.first) }
+        select(i.coerceAtMost(cut.size - 1))
     }
 
     fun toggle(i: Int) {
@@ -140,8 +144,8 @@ class CutEditor(
 
     fun setRemoved(indices: Collection<Int>, removed: Boolean) = apply(cut.setRemoved(indices, removed))
 
-    fun removeBefore() = apply(cut.removeBefore(snap(current)))
-    fun removeAfter() = apply(cut.removeAfter(current))
+    fun removeBefore() = apply(cut.removeBefore(snap(current), currentIndex))
+    fun removeAfter() = apply(cut.removeAfter(current, currentIndex))
 
     fun mark(isIn: Boolean) {
         if (isIn) markIn = current else markOut = current
@@ -181,9 +185,15 @@ class CutEditor(
     /** Moves the selected block (or the one under the playhead) [by] places; the selection follows it. */
     fun moveSelected(by: Int) {
         val i = selected.takeIf { it >= 0 } ?: currentIndex
-        val s = cut[i]
         move(i, i + by)
-        selectedAt = FramePos(s.source, s.first)
+        select((i + by).coerceIn(0, cut.size - 1))
+    }
+
+    /** Puts a copy of the selected block (or the one under the playhead) right after it and selects the copy. */
+    fun duplicateSelected() {
+        val i = selected.takeIf { it >= 0 } ?: currentIndex
+        apply(cut.duplicate(i))
+        select(i + 1)
     }
 
     fun undo() {
@@ -200,11 +210,14 @@ class CutEditor(
 
     fun select(i: Int?) {
         selectedAt = i?.takeIf { it in 0 until cut.size }?.let { FramePos(cut[it].source, cut[it].first) }
+        selectedHint = i ?: -1
     }
 
-    fun seek(p: FramePos) {
+    /** Moves the playhead to [p]; [block] says which copy when the cut holds [p] more than once. */
+    fun seek(p: FramePos, block: Int = -1) {
         val t = tables.getOrNull(p.source) ?: return
         val q = FramePos(p.source, p.frame.coerceIn(0, t.count - 1))
+        if (block >= 0) currentHint = block
         if (q != current) {
             current = q
             scheduleDraft()
@@ -227,7 +240,7 @@ class CutEditor(
                     i++
                 }
                 else -> {
-                    seek(FramePos(s.source, f.coerceIn(s.first, s.last)))
+                    seek(FramePos(s.source, f.coerceIn(s.first, s.last)), i)
                     return
                 }
             }
@@ -242,16 +255,16 @@ class CutEditor(
         val i = currentIndex
         val s = cut[i]
         val target = when {
-            forward -> if (i + 1 < cut.size) cut[i + 1] else null
-            current.frame > s.first -> s
-            i > 0 -> cut[i - 1]
-            else -> null
-        } ?: return
-        seek(FramePos(target.source, target.first))
+            forward -> if (i + 1 < cut.size) i + 1 else -1
+            current.frame > s.first -> i
+            else -> i - 1
+        }
+        if (target < 0) return
+        seek(FramePos(cut[target].source, cut[target].first), target)
     }
 
-    fun home() = seek(FramePos(cut[0].source, cut[0].first))
-    fun end() = cut[cut.size - 1].let { seek(FramePos(it.source, it.last)) }
+    fun home() = seek(FramePos(cut[0].source, cut[0].first), 0)
+    fun end() = cut[cut.size - 1].let { seek(FramePos(it.source, it.last), cut.size - 1) }
 
     // ------------------------------------------------------------------ lengths
 

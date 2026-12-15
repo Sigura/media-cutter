@@ -118,7 +118,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
     val ed by rememberUpdatedState(editor)
     var hoverX by remember { mutableStateOf<Float?>(null) }
     // Right click: the pointer position and the frame under it.
-    var context by remember { mutableStateOf<Pair<Offset, FramePos>?>(null) }
+    var context by remember { mutableStateOf<Triple<Offset, FramePos, Int>?>(null) }
 
     fun layout(): TimelineLayout = TimelineLayout(ed.cut, zoom.pxPerFrame.coerceAtLeast(1e-6f), ed.settings.hideRemoved, stubPx)
 
@@ -165,13 +165,13 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                         preview.stopPlaying()
                         val l = layout()
                         if (down.buttons.isSecondaryPressed) {
-                            val at = l.positionAt(first.position.x + l.centreOf(ed.current) - size.width / 2f)
-                            ed.select(ed.cut.indexOf(at))
-                            context = first.position to at
+                            val x = first.position.x + l.centreOf(ed.current, ed.currentIndex) - size.width / 2f
+                            ed.select(l.segmentAt(x))
+                            context = Triple(first.position, l.positionAt(x), l.segmentAt(x))
                             first.consume()
                             continue
                         }
-                        val scroll = l.centreOf(ed.current) - size.width / 2f
+                        val scroll = l.centreOf(ed.current, ed.currentIndex) - size.width / 2f
                         val x0 = first.position.x
                         val contentX0 = x0 + scroll
                         // Edge of the selected block under the finger: the boundary before it (sel) or after it (sel + 1).
@@ -182,7 +182,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                             else if (abs(contentX0 - l.end(sel)) <= grabPx && ed.cut.movable(sel + 1)) edge = sel + 1
                         }
                         val dragId = ++dragIds
-                        val startCentre = l.centreOf(ed.current)
+                        val startCentre = l.centreOf(ed.current, ed.currentIndex)
                         var moved = false
                         var pinchStart = 0f
                         var zoomAtPinch = zoom.pxPerFrame
@@ -235,7 +235,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                             if (edge >= 0) {
                                 if (atEdge) ed.step(if (pointerX < edgePx) -maxOf(1, (6 / zoom.pxPerFrame).toInt()) else maxOf(1, (6 / zoom.pxPerFrame).toInt()))
                                 val lay = layout()
-                                val sc = lay.centreOf(ed.current) - size.width / 2f
+                                val sc = lay.centreOf(ed.current, ed.currentIndex) - size.width / 2f
                                 val seg = ed.cut[edge]
                                 val under = lay.positionAt(pointerX + sc)
                                 val range = ed.cut.boundaryRange(edge)
@@ -255,7 +255,9 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                                 ed.moveBoundary(edge, f, dragId)
                                 preview.show(FramePos(seg.source, f))
                             } else if (pressed.isNotEmpty()) {
-                                ed.seek(layout().positionAt(startCentre - (pointerX - x0)))
+                                val lay = layout()
+                                val x = startCentre - (pointerX - x0)
+                                ed.seek(lay.positionAt(x), lay.segmentAt(x))
                             }
                         }
                         if (edge >= 0 && moved) preview.show(ed.current)
@@ -282,7 +284,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
         zoom.max = thumbs.width(editor.current.source).toFloat().coerceAtLeast(zoom.min)
         if (zoom.pxPerFrame <= 0f) zoom.pxPerFrame = zoom.min else if (zoom.pxPerFrame !in zoom.min..zoom.max) zoom.set(zoom.pxPerFrame)
         val l = layout()
-        val scroll = l.centreOf(editor.current) - size.width / 2f
+        val scroll = l.centreOf(editor.current, editor.currentIndex) - size.width / 2f
         val firstSeg = l.segmentAt(scroll)
         val lastSeg = l.segmentAt(scroll + size.width)
         val stripTop = rulerPx
@@ -388,8 +390,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
             drawText(m, topLeft = Offset(tx, rulerPx + 2f))
         }
     }
-    context?.let { (at, pos) ->
-        val i = editor.cut.indexOf(pos)
+    context?.let { (at, pos, i) ->
         val close = { context = null }
         DropdownMenu(
             expanded = true, onDismissRequest = close,
@@ -402,10 +403,10 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                     f()
                 })
             }
-            if (i >= 0) {
+            if (i in 0 until editor.cut.size) {
                 val removed = editor.cut[i].removed
                 item("Split here") {
-                    editor.seek(pos)
+                    editor.seek(pos, i)
                     editor.split()
                 }
                 item(if (removed) "Restore block" else "Remove block") { editor.toggle(i) }
@@ -414,16 +415,17 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                     preview.play(PlayMode.LOOP)
                 }
                 item("Mark in here") {
-                    editor.seek(pos)
+                    editor.seek(pos, i)
                     editor.mark(isIn = true)
                 }
                 item("Mark out here") {
-                    editor.seek(pos)
+                    editor.seek(pos, i)
                     editor.mark(isIn = false)
                 }
                 item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }
+                item("Duplicate block") { editor.duplicateSelected() }
             }
         }
     }

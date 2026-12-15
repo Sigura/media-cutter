@@ -36,9 +36,9 @@ class TimelineLayout(val cut: Cut, val pxPerFrame: Float, val hideRemoved: Boole
         return starts[i] + if (isStub(i)) widths[i] * k / s.frames else k * pxPerFrame
     }
 
-    /** Centre of frame [p]: where the playhead stands when [p] is current. */
-    fun centreOf(p: FramePos): Float {
-        val i = cut.indexOf(p)
+    /** Centre of frame [p] (in the copy nearest block [hint]): where the playhead stands when [p] is current. */
+    fun centreOf(p: FramePos, hint: Int = -1): Float {
+        val i = cut.indexOf(p, hint)
         if (i < 0) return 0f
         return xOf(i, p.frame) + if (isStub(i)) 0f else pxPerFrame / 2
     }

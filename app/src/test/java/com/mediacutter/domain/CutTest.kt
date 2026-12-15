@@ -158,4 +158,25 @@ class CutTest {
         assertEquals(0, c.keptFrom(0))
         assertEquals(-1, c.toggle(3).keptFrom(1))
     }
+
+    @Test
+    fun duplicateAndTellTheCopiesApart() {
+        val c = Cut.whole(0, 100).split(FramePos(0, 40)).duplicate(0)
+        assertEquals(listOf(0 to 39, 0 to 39, 40 to 99), c.segments.map { it.first to it.last })
+        assertEquals(BoundaryKind.USER, c[1].boundary)
+        assertEquals(listOf("0:0:1", "0:0:2", "0:40:1"), c.keys())
+        val p = FramePos(0, 10)
+        assertEquals(0, c.indexOf(p))
+        assertEquals(1, c.indexOf(p, 1))
+        assertEquals(1, c.indexOf(p, 2)) // the nearest copy
+        assertEquals(-1, c.indexOf(FramePos(0, 100), 1))
+        // Splitting the second copy leaves the first whole.
+        val s = c.split(p, 1)
+        assertEquals(listOf(0 to 39, 0 to 9, 10 to 39, 40 to 99), s.segments.map { it.first to it.last })
+        // Remove before / after act on the copy given.
+        assertEquals(listOf(true, true, false, false), c.removeBefore(p, 1).segments.map { it.removed })
+        assertEquals(listOf(false, false, true, true), c.removeAfter(p, 1).segments.map { it.removed })
+        // The copy saves as its own clip; the block after it goes on from it in the file and joins it.
+        assertEquals(2, ExportPlan.clips(c, { FrameTable(LongArray(100) { it * 40_000L }, BooleanArray(100) { true }, 4_000_000) }, false).size)
+    }
 }

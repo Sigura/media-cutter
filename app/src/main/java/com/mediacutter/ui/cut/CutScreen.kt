@@ -237,6 +237,7 @@ private fun onKey(
         Key.Delete, Key.Backspace -> true.also { editor.toggleSelected() }
         Key.Z -> if (ctrl) true.also { if (shift) editor.redo() else editor.undo() } else false
         Key.Y -> if (ctrl) true.also { editor.redo() } else false
+        Key.D -> if (ctrl) true.also { editor.duplicateSelected() } else false
         Key.MoveHome -> nav { editor.home() }
         Key.MoveEnd -> nav { editor.end() }
         Key.Menu -> true.also { openMenu() }
@@ -380,6 +381,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
                 item("Merge with next", editor.cut.movable(i + 1)) { editor.mergeWithNext() }()
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }()
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }()
+                item("Duplicate block") { editor.duplicateSelected() }()
                 item("Append file…") { actions.append() }()
                 HorizontalDivider()
                 item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
