@@ -157,7 +157,7 @@ fun SaveProgress(tasks: List<SaveTask>, modifier: Modifier = Modifier) {
         for (t in tasks) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Saving ${t.name}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (t.preparing) "Preparing ${t.name}…" else "Saving ${t.name}", color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val p = t.progress
                     if (p == null) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -76,6 +76,10 @@ class SaveTask(val name: String, private val onCancel: () -> Unit) {
     var progress by mutableStateOf<Float?>(null)
         internal set
 
+    /** Still getting ready (reading seam frames, starting the encoder): nothing is written yet. */
+    var preparing by mutableStateOf(false)
+        internal set
+
     fun cancel() = onCancel()
 }
 
@@ -258,16 +262,37 @@ class Saves(
 
     /** True when the user cancelled it. */
     private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: OnSaved): Boolean {
-        val src = r.sources[0]
         val dir = r.dir
         val target = withContext(Dispatchers.IO) {
             dir.mkdirs()
             File(dir, targetName(r, "mp4", dir))
         }
         val part = File(target.path + ".part")
-        val seams = if (r.smoothSeams && !r.keyframes) withContext(Dispatchers.IO) { seamEffects(r, clips) } else emptyList()
+        val outcome = CompletableDeferred<Outcome>()
+        var transformer: Transformer? = null
+        // Shown at once: reading seam frames and starting the encoder can take seconds before any progress.
+        val task = SaveTask(target.name) {
+            transformer?.cancel()
+            outcome.complete(Outcome.Cancelled)
+        }
+        task.preparing = true
+        running.add(task)
+        try {
+            val seams = if (r.smoothSeams && !r.keyframes) withContext(Dispatchers.IO) { seamEffects(r, clips) } else emptyList()
+            if (outcome.isCompleted) return true
+            return runTransformer(r, clips, seams, target, part, outcome, task, onSaved) { transformer = it }
+        } finally {
+            running.remove(task)
+        }
+    }
+
+    /** The rest of [runVideo]: [task] is shown, [outcome] completes on Cancel; [started] gets the transformer. */
+    private suspend fun runTransformer(
+        r: SaveRequest, clips: List<Clip>, seams: List<SeamEffect?>, target: File, part: File,
+        outcome: CompletableDeferred<Outcome>, task: SaveTask, onSaved: OnSaved, started: (Transformer) -> Unit,
+    ): Boolean {
+        val src = r.sources[0]
         return withPart(part) {
-            val outcome = CompletableDeferred<Outcome>()
             var note: String? = null
             val builder = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {
@@ -291,11 +316,7 @@ class Saves(
                 builder.setEncoderFactory(DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(settings).build())
             }
             val transformer = builder.build()
-            val task = SaveTask(target.name) {
-                transformer.cancel()
-                outcome.complete(Outcome.Cancelled)
-            }
-            running.add(task)
+            started(transformer)
             val poll = scope.launch {
                 val h = ProgressHolder()
                 while (true) {
@@ -305,6 +326,7 @@ class Saves(
             }
             val result = try {
                 transformer.start(composition(r, clips, seams), part.path)
+                task.preparing = false
                 outcome.await()
             } catch (e: IllegalArgumentException) {
                 Outcome.Failed(ExportException.createForUnexpected(e))
@@ -312,7 +334,6 @@ class Saves(
                 Outcome.Failed(ExportException.createForUnexpected(e))
             } finally {
                 poll.cancel()
-                running.remove(task)
             }
             when (result) {
                 Outcome.Cancelled -> {
