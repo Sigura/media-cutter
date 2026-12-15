@@ -11,6 +11,9 @@ import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.zIndex
@@ -26,7 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -83,15 +86,13 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
     var dragFrom by remember { mutableStateOf(-1) }
     var dragBy by remember { mutableStateOf(Offset.Zero) }
     var dropAt by remember { mutableStateOf(-1) }
+    var dragStart by remember { mutableStateOf(Offset.Zero) }
     var splitting by remember { mutableStateOf(false) }
 
-    // The tile whose rectangle holds the dragged tile's centre; the last one while over a gap.
+    // The slot under the dragged tile's centre; the last one while over a gap.
     fun dropTarget(): Int {
-        val items = grid.layoutInfo.visibleItemsInfo
-        val from = items.firstOrNull { it.index == dragFrom } ?: return dropAt
-        val x = from.offset.x + from.size.width / 2f + dragBy.x
-        val y = from.offset.y + from.size.height / 2f + dragBy.y
-        return items.firstOrNull { x >= it.offset.x && x < it.offset.x + it.size.width && y >= it.offset.y && y < it.offset.y + it.size.height }?.index ?: dropAt
+        val c = dragStart + dragBy
+        return grid.layoutInfo.visibleItemsInfo.firstOrNull { c.x >= it.offset.x && c.x < it.offset.x + it.size.width && c.y >= it.offset.y && c.y < it.offset.y + it.size.height }?.index ?: dropAt
     }
     @Suppress("UNUSED_VARIABLE") val v = editor.version + thumbs.version
     val cut = editor.cut
@@ -148,25 +149,38 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
             }
         }
         val keys = remember(cut) { cut.keys() }
+        // While dragging, the tiles show the order a drop would give, with the dragged one's slot as the placeholder.
+        val order = cut.segments.indices.toMutableList()
+        if (dragFrom in order.indices && dropAt in order.indices) order.add(dropAt, order.removeAt(dragFrom))
         LazyVerticalGrid(
             GridCells.Adaptive(150.dp), state = grid, modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            itemsIndexed(cut.segments, key = { i, _ -> keys[i] }) { i, s ->
+            items(order, key = { keys[it] }) { i ->
+                val s = cut[i]
                 val key = keys[i]
                 val on = if (selecting) i in picked else i == editor.selected
                 val dragged = i == dragFrom
                 Column(
                     Modifier
                         .zIndex(if (dragged) 1f else 0f)
+                        .drawBehind {
+                            if (dragged) {
+                                drawRect(Color(0x33FFCC80))
+                                drawRect(Color(0xFFFFCC80), style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 6.dp.toPx()))))
+                            }
+                        }
                         .graphicsLayer {
                             if (dragged) {
-                                translationX = dragBy.x
-                                translationY = dragBy.y
+                                // The tile is laid out in the drop slot; this keeps it under the finger.
+                                val at = grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+                                val c = dragStart + dragBy
+                                translationX = if (at == null) dragBy.x else c.x - at.offset.x - at.size.width / 2f
+                                translationY = if (at == null) dragBy.y else c.y - at.offset.y - at.size.height / 2f
                                 alpha = 0.85f
                             }
                         }
-                        .border(2.dp, if (i == dropAt && !dragged) Color(0xFFFFCC80) else if (on) Color(0xFF4FC3F7) else Color.Transparent)
+                        .border(2.dp, if (on) Color(0xFF4FC3F7) else Color.Transparent)
                         .background(Color(0xFF1B2128))
                         .combinedClickable(
                             onClick = {
@@ -209,6 +223,9 @@ private fun ScenesGrid(editor: CutEditor, preview: Preview, onJump: () -> Unit) 
                                             dragFrom = editor.cut.keys().indexOf(key)
                                             dropAt = dragFrom
                                             dragBy = Offset.Zero
+                                            grid.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.let {
+                                                dragStart = Offset(it.offset.x + it.size.width / 2f, it.offset.y + it.size.height / 2f)
+                                            }
                                         },
                                         onDrag = { change, d ->
                                             change.consume()
