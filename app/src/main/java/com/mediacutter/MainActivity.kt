@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handle(intent)
     }
 
@@ -156,6 +157,20 @@ class MainActivity : ComponentActivity() {
         savedUris.clear()
         if (uris.isEmpty()) return
         openUri(uris[0], append = false, then = uris.drop(1), fromOtherApp = true)
+    }
+
+    /** Started by another app with a file: leaving the editor goes back to that app, not to the home screen. */
+    private val fromOtherApp: Boolean
+        get() = intent?.action in listOf(Intent.ACTION_VIEW, Intent.ACTION_EDIT, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
+
+    private fun closeEditor() {
+        app.state.closeEditor()
+        if (fromOtherApp) finish()
+    }
+
+    private fun cancelOpening() {
+        app.state.cancelOpening()
+        if (fromOtherApp) finish()
     }
 
     /** Opened by ACTION_EDIT: the saved files go back to the caller (setResult), then the activity finishes. */
@@ -315,9 +330,9 @@ class MainActivity : ComponentActivity() {
             Text(if (s.copying) "Copying ${s.name}…" else "Reading ${s.name}…", color = Color.White)
             Spacer(Modifier.height(12.dp))
             LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
-            TextButton(onClick = app.state::cancelOpening) { Text("Stop") }
+            TextButton(onClick = ::cancelOpening) { Text("Stop") }
         }
-        BackHandler { app.state.cancelOpening() }
+        BackHandler { cancelOpening() }
     }
 
     @Composable
@@ -354,7 +369,7 @@ class MainActivity : ComponentActivity() {
                 save(editor, replace, eachBlock, withoutSound)
             }, onDismiss = { saving = false })
         }
-        BackHandler { app.state.closeEditor() }
+        BackHandler { closeEditor() }
         val desktop = remember { Desktop.isDesktop(ctx) }
         val tv = remember { Desktop.isTv(ctx) }
         val layoutInfo by remember { WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this) }.collectAsState(initial = null)
@@ -363,7 +378,7 @@ class MainActivity : ComponentActivity() {
         CompositionLocalProvider(LocalThumbs provides thumbs) {
             CutScreen(
                 editor, thumbs, preview,
-                CutActions(back = app.state::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop, tv = tv),
+                CutActions(back = ::closeEditor, save = { saving = true }, append = onAppend, desktop = desktop, tv = tv),
                 tabletopHinge = hinge?.bounds,
             )
         }
