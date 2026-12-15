@@ -71,6 +71,9 @@ class TimelineZoom {
 private val RULER = 22.dp
 private val STRIP = 64.dp
 private val EDGE_GRAB = 20.dp
+
+/** How far from a boundary a long press grabs it. */
+private val LONG_GRAB = 48.dp
 private val AUTO_SCROLL_EDGE = 36.dp
 
 /** Accent and line colours of the strip. */
@@ -94,8 +97,8 @@ private object TlColors {
 
 /**
  * The filmstrip (todo §13.1): it scrolls under a playhead fixed in the centre; blocks of the cut
- * are drawn over it. A touch near an edge of the selected block drags that edge (snapping to scene
- * boundaries, the playhead and keyframes); anywhere else it scrubs. Tap selects a block, double tap
+ * are drawn over it. A touch near an edge of the selected block, or a long press near any boundary,
+ * drags that edge (snapping to scene boundaries, the playhead and keyframes); anywhere else it scrubs. Tap selects a block, double tap
  * toggles it removed. Pinch, or `Ctrl` + wheel, zooms; the wheel steps. With a mouse (Chromebook,
  * DeX) hovering shows the time under the pointer and a right click opens the block's menu.
  */
@@ -185,10 +188,31 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                         var zoomAtPinch = zoom.pxPerFrame
                         var lastSnap: Int? = null
                         var pointerX = x0
+                        // A long press near any movable boundary grabs it, selected block or not.
+                        val downAt = System.currentTimeMillis()
+                        var grabbed = false
                         while (true) {
                             // At the screen edges an edge drag scrolls on its own, so wake up every frame there.
                             val atEdge = edge >= 0 && (pointerX < edgePx || pointerX > size.width - edgePx)
-                            val ev = if (atEdge) withTimeoutOrNull(16) { awaitPointerEvent() } else awaitPointerEvent()
+                            val longWait = if (edge < 0 && !moved && !grabbed) {
+                                (viewConfiguration.longPressTimeoutMillis - (System.currentTimeMillis() - downAt)).coerceAtLeast(1)
+                            } else {
+                                null
+                            }
+                            val ev = when {
+                                atEdge -> withTimeoutOrNull(16) { awaitPointerEvent() }
+                                longWait != null -> withTimeoutOrNull(longWait) { awaitPointerEvent() }
+                                else -> awaitPointerEvent()
+                            }
+                            if (ev == null && longWait != null) {
+                                grabbed = true
+                                edge = layout().boundaryNear(contentX0, LONG_GRAB.toPx())
+                                if (edge >= 0) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    ed.select(edge)
+                                }
+                                continue
+                            }
                             val pressed = ev?.changes?.filter { it.pressed } ?: emptyList()
                             if (ev != null && pressed.isEmpty()) break
                             if (pressed.size >= 2) {
@@ -235,7 +259,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                             }
                         }
                         if (edge >= 0 && moved) preview.show(ed.current)
-                        if (!moved) {
+                        if (!moved && !grabbed) {
                             val i = layout().segmentAt(contentX0)
                             val now = System.currentTimeMillis()
                             if (i == lastTapBlock && now - lastTapAt < 350) {

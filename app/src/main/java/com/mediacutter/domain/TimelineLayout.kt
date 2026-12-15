@@ -43,6 +43,20 @@ class TimelineLayout(val cut: Cut, val pxPerFrame: Float, val hideRemoved: Boole
         return xOf(i, p.frame) + if (isStub(i)) 0f else pxPerFrame / 2
     }
 
+    /** The movable boundary nearest [x] within [maxPx], as the index of the segment it starts; -1 for none. */
+    fun boundaryNear(x: Float, maxPx: Float): Int {
+        var best = -1
+        var bestD = maxPx
+        for (i in 1 until cut.size) {
+            val d = abs(starts[i] - x)
+            if (d <= bestD && cut.movable(i)) {
+                best = i
+                bestD = d
+            }
+        }
+        return best
+    }
+
     /** The segment under [x], clamped to the strip. */
     fun segmentAt(x: Float): Int {
         if (x <= 0f) return 0

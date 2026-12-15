@@ -24,6 +24,18 @@ class TimelineTest {
     }
 
     @Test
+    fun boundaryNearAPoint() {
+        // Boundaries at x 80 (before 1) and 120 (before 2).
+        val l = TimelineLayout(cut(), 2f, hideRemoved = false, stubPx = 6f)
+        assertEquals(1, l.boundaryNear(90f, 30f))
+        assertEquals(2, l.boundaryNear(105f, 30f))
+        assertEquals(-1, l.boundaryNear(40f, 30f))
+        // Block 1 moved after block 2: no boundary there continues the source, so none can move.
+        val moved = TimelineLayout(cut().move(1, 2), 2f, hideRemoved = false, stubPx = 6f)
+        assertEquals(-1, moved.boundaryNear(80f, 30f))
+    }
+
+    @Test
     fun snapPicksTheNearestWithinTolerance() {
         assertEquals(12, Snap.snap(10, listOf(3, 12, 20), 3))
         assertNull(Snap.snap(10, listOf(3, 20), 3))
