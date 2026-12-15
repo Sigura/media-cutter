@@ -426,6 +426,10 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }
                 item("Duplicate block") { editor.duplicateSelected() }
+                item("Duplicate…") {
+                    editor.select(i)
+                    editor.duplicating = true
+                }
                 item("Best loop", editor.loopFit?.running != true) {
                     editor.select(i)
                     editor.bestLoop()

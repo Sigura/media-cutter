@@ -214,12 +214,15 @@ class CutEditor(
         select((i + by).coerceIn(0, cut.size - 1))
     }
 
-    /** Puts a copy of the selected block (or the one under the playhead) right after it and selects the copy. */
-    fun duplicateSelected() {
+    /** Puts [times] copies of the selected block (or the one under the playhead) right after it and selects the last. */
+    fun duplicateSelected(times: Int = 1) {
         val i = selected.takeIf { it >= 0 } ?: currentIndex
-        apply(cut.duplicate(i))
-        select(i + 1)
+        apply(cut.duplicate(i, times))
+        select(i + times)
     }
+
+    /** *Duplicate…* asks how many copies; the screen shows the dialog while this is set. */
+    var duplicating by mutableStateOf(false)
 
     /** *Best loop*: searching or its outcome; null when the dialog is closed. */
     var loopFit by mutableStateOf<LoopFitState?>(null)

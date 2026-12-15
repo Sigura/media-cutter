@@ -170,6 +170,10 @@ class CutTest {
         assertEquals(1, c.indexOf(p, 1))
         assertEquals(1, c.indexOf(p, 2)) // the nearest copy
         assertEquals(-1, c.indexOf(FramePos(0, 100), 1))
+        val three = Cut.whole(0, 100).split(FramePos(0, 40)).duplicate(1, 3)
+        assertEquals(listOf(0 to 39, 40 to 99, 40 to 99, 40 to 99, 40 to 99), three.segments.map { it.first to it.last })
+        assertEquals(listOf("0:0:1", "0:40:1", "0:40:2", "0:40:3", "0:40:4"), three.keys())
+        assertSame(c, c.duplicate(0, 0))
         // Splitting the second copy leaves the first whole.
         val s = c.split(p, 1)
         assertEquals(listOf(0 to 39, 0 to 9, 10 to 39, 40 to 99), s.segments.map { it.first to it.last })

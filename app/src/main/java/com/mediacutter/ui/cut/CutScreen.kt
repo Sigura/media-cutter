@@ -388,6 +388,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
                 item("Move block earlier", i > 0) { editor.moveSelected(-1) }()
                 item("Move block later", i < editor.cut.size - 1) { editor.moveSelected(1) }()
                 item("Duplicate block") { editor.duplicateSelected() }()
+                item("Duplicate…") { editor.duplicating = true }()
                 item("Best loop", editor.loopFit?.running != true) { editor.bestLoop() }()
                 item("Append file…") { actions.append() }()
                 HorizontalDivider()
@@ -417,6 +418,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
         }
     }
     editor.loopFit?.let { LoopFitDialog(it, onClose = editor::closeLoopFit) }
+    if (editor.duplicating) DuplicateDialog(editor) { editor.duplicating = false }
     if (dataset) {
         DatasetDialog(editor, onSave = {
             dataset = false
@@ -507,3 +509,51 @@ private fun LoopFitDialog(state: LoopFitState, onClose: () -> Unit) {
         text = { Text(state.text, fontSize = 13.sp) },
     )
 }
+
+/**
+ * *Duplicate…*: a number of copies of the selected block, or as many as it takes to play for at
+ * least a length (a whole number of seconds).
+ */
+@Composable
+private fun DuplicateDialog(editor: CutEditor, onDismiss: () -> Unit) {
+    val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
+    val us = editor.segmentDurationUs(editor.cut[i]).coerceAtLeast(1)
+    var copies by remember { mutableStateOf(1) }
+    // Plays (the block and its copies) to last at least [seconds].
+    fun fill(seconds: Long) {
+        copies = ((seconds * 1_000_000 + us - 1) / us - 1).toInt().coerceIn(1, MAX_COPIES)
+    }
+    val totalUs = us * (copies + 1)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                editor.duplicateSelected(copies)
+            }) { Text("Duplicate") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = { Text("Duplicate block") },
+        text = {
+            Column {
+                Text("The block is ${Ruler.format(us, millis = true)} long.", fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Copies", Modifier.weight(1f))
+                    TextButton(onClick = { copies = (copies - 1).coerceAtLeast(1) }) { Text("−") }
+                    Text("$copies")
+                    TextButton(onClick = { copies = (copies + 1).coerceAtMost(MAX_COPIES) }) { Text("+") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("At least", Modifier.weight(1f))
+                    // Whole seconds below / above the current total, so each tap changes the copies.
+                    TextButton(onClick = { fill((totalUs - us) / 1_000_000) }) { Text("−1 s") }
+                    Text(Ruler.format(totalUs, millis = true))
+                    TextButton(onClick = { fill(totalUs / 1_000_000 + 1) }) { Text("+1 s") }
+                }
+                Text("${copies + 1} plays in a row. Undo takes the copies away.", Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+}
+
+private const val MAX_COPIES = 100

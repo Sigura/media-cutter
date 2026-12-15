@@ -219,9 +219,10 @@ class Cut(val segments: List<Segment>) {
         return Cut(l)
     }
 
-    /** A copy of segment [i] right after it, starting with a user boundary. */
-    fun duplicate(i: Int): Cut =
-        if (i !in segments.indices) this else replace(i, i, listOf(segments[i], segments[i].copy(boundary = BoundaryKind.USER)))
+    /** [times] copies of segment [i] right after it, each starting with a user boundary. */
+    fun duplicate(i: Int, times: Int = 1): Cut =
+        if (i !in segments.indices || times < 1) this
+        else replace(i, i, listOf(segments[i]) + List(times) { segments[i].copy(boundary = BoundaryKind.USER) })
 
     /** Moves segment [from] to position [to] (an index in the result). */
     fun move(from: Int, to: Int): Cut {
