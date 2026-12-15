@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -54,7 +55,16 @@ fun SettingsScreen(settings: CutSettings, onChange: ((CutSettings) -> CutSetting
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                 Section("Scenes")
                 GroupSettings(settings, onChange)
-                if (editor != null) Text("${editor.cut.size} blocks", Modifier.padding(top = 4.dp), color = HINT)
+                if (editor != null) {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = editor::autoGroups, enabled = editor.canAuto) { Text("Auto") }
+                        Text(
+                            if (editor.canAuto) "Longest and Shortest group from this file's scenes" else "Auto works once scenes are found",
+                            Modifier.padding(start = 12.dp), fontSize = 12.sp, color = HINT,
+                        )
+                    }
+                    Text("${editor.cut.size} blocks", Modifier.padding(top = 4.dp), color = HINT)
+                }
                 HorizontalDivider(Modifier.padding(vertical = 12.dp))
                 Section("Saving videos")
                 Choice("Exact", "Cuts at the chosen frames; the video is re-encoded", settings.saveMode == SaveMode.EXACT) {

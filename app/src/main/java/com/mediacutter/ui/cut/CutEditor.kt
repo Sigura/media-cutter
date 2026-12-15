@@ -293,6 +293,24 @@ class CutEditor(
         if (old.saveMode != settings.saveMode || old.quality != settings.quality) version++
     }
 
+    /** *Auto* needs the analysis of at least part of a source. */
+    val canAuto: Boolean get() = tables.any { it.analysed > 0 }
+
+    /** Sets Longest and Shortest group from the open files' hard-cut groups ([Scenes.auto]). */
+    fun autoGroups() {
+        val off = SceneParams(settings.sensitivity, limitSec = 0.0, minSec = 0.0)
+        val shots = ArrayList<Double>()
+        var totalUs = 0L
+        for (t in tables) {
+            if (t.analysed == 0) continue
+            totalUs += t.timeUs(t.analysed) - t.timeUs(0)
+            for (g in Scenes.detect(t, off)) if (g.label == GroupLabel.NONE) shots.add(t.spanUs(g.first, g.last) / 1e6)
+        }
+        if (totalUs <= 0) return
+        val (longest, shortest) = Scenes.auto(shots, totalUs / 1e6)
+        updateSettings { it.copy(limitSec = longest, minSec = shortest) }
+    }
+
     private fun regroup(source: Int) {
         val t = tables[source]
         if (t.analysed == 0) return

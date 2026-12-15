@@ -172,6 +172,27 @@ object Scenes {
         return out
     }
 
+    /**
+     * *Auto*: Longest and Shortest group (seconds, slider positions, 0 = off) from the lengths of the
+     * ordinary hard-cut groups [shotSec] (detected with both rules off) and the length [totalSec].
+     * m = their median; Longest = 2m in 2–30 s, or with fewer than two groups total / 12 (about 12
+     * tiles); raised to total / 200 when it would make more tiles. Shortest = m / 4, at most 2 s and
+     * Longest / 3; off under 0.3 s or with fewer than two groups.
+     */
+    fun auto(shotSec: List<Double>, totalSec: Double): Pair<Double, Double> {
+        val cuts = shotSec.size >= 2
+        val m = if (cuts) shotSec.sorted().let { if (it.size % 2 == 1) it[it.size / 2] else (it[it.size / 2 - 1] + it[it.size / 2]) / 2 } else 0.0
+        var longest = (if (cuts) 2 * m else totalSec / 12).coerceIn(2.0, 30.0)
+        longest = if (totalSec / longest > 200) {
+            (totalSec / 200).let { min -> SceneParams.LONGEST.firstOrNull { it >= min } ?: SceneParams.LONGEST.last() }
+        } else {
+            SceneParams.LONGEST[SceneParams.nearest(SceneParams.LONGEST, longest)]
+        }
+        val short = minOf(m / 4, 2.0, longest / 3)
+        val shortest = if (!cuts || short < 0.3) 0.0 else SceneParams.SHORTEST[SceneParams.nearest(SceneParams.SHORTEST, short)]
+        return longest to shortest
+    }
+
     /** Median of the first [n] values of [a] (reorders them); 0 for none. */
     fun median(a: FloatArray, n: Int): Float {
         if (n <= 0) return 0f

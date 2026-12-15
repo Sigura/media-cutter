@@ -40,6 +40,25 @@ class ScenesTest {
     }
 
     @Test
+    fun autoFromMedianShot() {
+        // 10 min, shots around 4 s: Longest 8 s, Shortest 1 s.
+        assertEquals(8.0 to 1.0, Scenes.auto(listOf(3.0, 4.0, 5.0, 4.0, 2.0), 600.0))
+        // Short shots: Longest at its 2 s floor, Shortest off under 0.3 s.
+        assertEquals(2.0 to 0.0, Scenes.auto(listOf(0.5, 0.8, 1.0), 30.0))
+        // Long shots: Longest capped at 30 s, Shortest at 2 s.
+        assertEquals(30.0 to 2.0, Scenes.auto(listOf(40.0, 60.0), 300.0))
+    }
+
+    @Test
+    fun autoWithoutCuts() {
+        // One group: about 12 tiles, no shortest.
+        assertEquals(5.0 to 0.0, Scenes.auto(listOf(60.0), 60.0))
+        assertEquals(2.0 to 0.0, Scenes.auto(emptyList(), 6.0))
+        // A 2-hour single shot: 30 s would be 240 tiles, so total / 200 = 36 s, snapped to 45.
+        assertEquals(45.0, Scenes.auto(listOf(7200.0), 7200.0).first, 0.0)
+    }
+
+    @Test
     fun hardCut() {
         val (d, m) = flat(100)
         d[49] = 40f // between frames 49 and 50
