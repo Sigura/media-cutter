@@ -4,9 +4,9 @@
 
 ## Home screen
 
-*Open a file* picks a video, GIF, WebP or APNG. Below it, *Cuts in progress* lists the files you have started cutting, newest first; tap one to continue, long press to remove it (the message offers *Undo*). On first start the app asks for access to all files, because it saves the cut next to the source.
+*Open a file* picks a video, GIF, WebP or APNG. Below it, *Cuts in progress* lists the files you have started cutting, newest first; tap one to continue, long press to remove it (the message offers *Undo*). *Replaced originals* lists the files that *Replace original* moved to the trash; each stays 7 days and *Restore* brings it back (as `name.original.ext` when the cut now has its name). On first start the app asks for access to all files, because it saves the cut next to the source.
 
-Files also open from other apps: *Open with*, *Edit* or *Share* a video or animated image to Media Cutter.
+Files also open from other apps: *Open with* or *Edit* a video or GIF, *Edit* a WebP or PNG, or *Share* one or more files to Media Cutter. Sharing several videos opens the first and appends the rest. A file the app can't reach by path (a picker or cloud file) is copied first, with progress and *Stop*; its cut is saved to `Movies/MediaCutter` or `Pictures/MediaCutter` and isn't kept under *Cuts in progress*. When another app asked for an edit, the saved file goes back to it and the editor closes.
 
 ## Editor
 
@@ -64,11 +64,12 @@ The D-pad steps frames (`←` / `→`) and jumps between boundaries (`↑` / `�
 
 *Save…* (or `Ctrl` + `S`) shows the new file's name and length.
 
-- **Exact** (videos): cuts at the frames you chose; the video is re-encoded to `.mp4`.
+- **Exact** (videos): cuts at the frames you chose; the video is re-encoded to `.mp4` at the source's bitrate. *Quality* sets it higher (×1.5) or smaller (×0.5). An HDR video on a device that can't encode HDR is saved as SDR, and the message says so.
 - **No quality loss** (videos): cuts move to the nearest keyframes and the streams are copied. If the video can't be cut that way, the app says so and offers *Exact*.
 - **Each kept block as its own file**: one file per kept block, `name.cut-01.ext`, `name.cut-02.ext`, ….
-- **Replace original**: the original goes to the trash; the message after the save has *Undo*.
+- **Without sound** (videos with sound): the result has no sound track. When a save fails on sound the device can't decode (AC-3, DTS, …), the message offers *Save without sound*.
+- **Replace original**: the original goes to the trash for 7 days; the message after the save has *Undo*, and the home screen has *Restore*.
 
 Animations are saved in their own format: GIF as GIF, WebP as WebP, APNG as APNG. Kept frames are copied as they are; only the frame after each cut is redrawn.
 
-The cut is written as `name.cut.ext` next to the first file (`name.cut-2.ext`, … if that exists). Progress shows at the bottom of the screen, over the editor and the home screen, with *Cancel*. You can go on editing or open another file while it saves.
+The cut is written as `name.cut.ext` next to the first file (`name.cut-2.ext`, … if that exists). Progress shows at the bottom of the screen, over the editor and the home screen, and in a notification, both with *Cancel*. You can go on editing, open another file or leave the app while it saves; the screen stays on while the app is in front.
