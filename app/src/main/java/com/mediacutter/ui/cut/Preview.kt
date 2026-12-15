@@ -18,6 +18,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import com.mediacutter.BuildConfig
@@ -68,7 +69,9 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
 
     private fun buildPlayer(context: Context): ExoPlayer {
         val renderers = DefaultRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-        return ExoPlayer.Builder(context, renderers).build().apply {
+        return ExoPlayer.Builder(context, renderers)
+            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(PREVIEW_BUFFER_BYTES).build())
+            .build().apply {
             setMediaItems(editor.sources.map { MediaItem.fromUri(Uri.fromFile(it.file)) })
             addListener(object : Player.Listener {
                 override fun onPlayerError(e: PlaybackException) {
@@ -310,3 +313,9 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
         if (d != null) CoroutineScope(animThread).launch { d.close() }
     }
 }
+
+/**
+ * Read-ahead of the preview player. The default for a video is up to 144 MB in the Java heap, which a
+ * high-bitrate video fills while thumbnails and scene analysis need it too (OutOfMemoryError in Media Viewer).
+ */
+private const val PREVIEW_BUFFER_BYTES = 32 * 1024 * 1024
