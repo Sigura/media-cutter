@@ -27,7 +27,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
@@ -63,10 +66,16 @@ fun SettingsScreen(settings: CutSettings, onChange: ((CutSettings) -> CutSetting
                 Section("Scenes")
                 GroupSettings(settings, onChange)
                 if (editor != null) {
+                    var shots by remember(editor) { mutableStateOf(-1) }
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedButton(onClick = editor::autoGroups, enabled = editor.canAuto) { Text("Auto") }
+                        OutlinedButton(onClick = { shots = editor.autoGroups() }, enabled = editor.canAuto) { Text("Auto") }
                         Text(
-                            if (editor.canAuto) "Longest and Shortest group from this file's scenes" else "Auto works once scenes are found",
+                            when {
+                                !editor.canAuto -> "Auto works once scenes are found"
+                                shots >= 2 -> "Set from the lengths of $shots scenes"
+                                shots >= 0 -> "Too few scene cuts: set from the file's length"
+                                else -> "Longest and Shortest group from this file's scenes"
+                            },
                             Modifier.padding(start = 12.dp), fontSize = 12.sp, color = HINT,
                         )
                     }
