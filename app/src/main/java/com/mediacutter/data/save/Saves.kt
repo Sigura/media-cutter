@@ -97,6 +97,9 @@ data class SaveRequest(
     val part: SavePart? = null,
 )
 
+/** Called with each saved file, its MediaStore URI when it has one, and whether the original was replaced. */
+typealias OnSaved = (File, Uri?, Boolean) -> Unit
+
 /** File [index] (from 1) of a save split by kept blocks; the number is padded to [digits]. */
 data class SavePart(val index: Int, val digits: Int)
 
@@ -195,10 +198,10 @@ class Saves(
 
     /**
      * Saves [r] as one file, or with [eachBlock] every kept block as its own file, one after the
-     * other; cancelling one of them stops the rest. [onSaved] gets each final file and whether the
+     * other; cancelling one of them stops the rest. [onSaved] gets each final file, its URI and whether the
      * original was replaced.
      */
-    fun save(r: SaveRequest, video: Boolean, eachBlock: Boolean, onSaved: (File, Boolean) -> Unit) {
+    fun save(r: SaveRequest, video: Boolean, eachBlock: Boolean, onSaved: OnSaved) {
         if (!eachBlock) return if (video) saveVideo(r, onSaved) else saveAnimated(r, onSaved)
         val kept = r.cut.segments.filter { !it.removed }
         if (kept.isEmpty()) return messages.show("Everything is removed: there is nothing to save")
@@ -232,7 +235,7 @@ class Saves(
         return SaveNames.partName(src.name, ext, p.index, p.digits) { File(dir, it).exists() }
     }
 
-    private fun saveVideo(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
+    private fun saveVideo(r: SaveRequest, onSaved: OnSaved) {
         val clips = ExportPlan.clips(r.cut, r.tables::get, r.keyframes)
         if (clips.isEmpty()) {
             messages.show("Everything is removed: there is nothing to save")
@@ -248,7 +251,7 @@ class Saves(
     }
 
     /** True when the user cancelled it. */
-    private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: (File, Boolean) -> Unit): Boolean {
+    private suspend fun runVideo(r: SaveRequest, clips: List<Clip>, onSaved: OnSaved): Boolean {
         val src = r.sources[0]
         val dir = r.dir
         val target = withContext(Dispatchers.IO) {
@@ -341,7 +344,7 @@ class Saves(
     }
 
     /** Writes an animated cut with the GIF / WebP / APNG writers (todo §13.2) on the IO threads. */
-    private fun saveAnimated(r: SaveRequest, onSaved: (File, Boolean) -> Unit) {
+    private fun saveAnimated(r: SaveRequest, onSaved: OnSaved) {
         val frames = AnimPlan.keptFrames(r.cut)
         if (frames.isEmpty()) {
             messages.show("Everything is removed: there is nothing to save")
@@ -358,7 +361,7 @@ class Saves(
     }
 
     /** True when the user cancelled it. */
-    private suspend fun runAnimated(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: (File, Boolean) -> Unit): Boolean {
+    private suspend fun runAnimated(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: OnSaved): Boolean {
         val src = r.sources[0]
         val dir = r.dir
         val kind = infos[0].kind
@@ -421,12 +424,12 @@ class Saves(
         }
     }
 
-    private fun offerExact(r: SaveRequest, text: String, onSaved: (File, Boolean) -> Unit) {
+    private fun offerExact(r: SaveRequest, text: String, onSaved: OnSaved) {
         messages.show(UiMessage(text, actionLabel = "Save exact", onAction = { saveVideo(r.copy(keyframes = false), onSaved) }))
     }
 
     /** Renames the finished [part]; with *Replace original* the original goes to the trash, with Undo. */
-    private suspend fun finish(r: SaveRequest, part: File, target: File, onSaved: (File, Boolean) -> Unit, note: String? = null) {
+    private suspend fun finish(r: SaveRequest, part: File, target: File, onSaved: OnSaved, note: String? = null) {
         val how = note?.let { " ($it)" }.orEmpty()
         val src = r.sources[0]
         if (!withContext(Dispatchers.IO) { part.renameTo(target) }) {
@@ -435,8 +438,8 @@ class Saves(
             return
         }
         if (!r.replaceOriginal) {
-            Paths.scan(context, target.path)
-            onSaved(target, false)
+            val uri = Paths.scan(context, target.path)[0]
+            onSaved(target, uri, false)
             messages.show(UiMessage("Saved ${target.name}$how", long = true))
             return
         }
@@ -447,15 +450,15 @@ class Saves(
             ticket to final
         }
         if (replaced == null) {
-            Paths.scan(context, target.path)
-            onSaved(target, false)
+            val uri = Paths.scan(context, target.path)[0]
+            onSaved(target, uri, false)
             messages.show(UiMessage("Saved ${target.name}; the original couldn't be moved to the trash", long = true))
             return
         }
         val (ticket, final) = replaced
         // The original's path is gone (or is now the result's): MediaStore drops or updates it.
-        Paths.scan(context, final.path, src.path)
-        onSaved(final, true)
+        val uri = Paths.scan(context, final.path, src.path)[0]
+        onSaved(final, uri, true)
         messages.show(
             UiMessage(
                 "Saved ${final.name}$how; the original is kept in the trash for 7 days",

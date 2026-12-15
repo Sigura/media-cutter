@@ -1,6 +1,7 @@
 package com.mediacutter
 
 import android.Manifest
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -9,6 +10,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.window.layout.FoldingFeature
@@ -141,20 +144,46 @@ class MainActivity : ComponentActivity() {
             }.orEmpty()
             else -> emptyList()
         }
+        returnsResult = intent?.action == Intent.ACTION_EDIT && uris.isNotEmpty()
+        savedUris.clear()
         if (uris.isEmpty()) return
-        openUri(uris[0], append = false, then = uris.drop(1))
+        openUri(uris[0], append = false, then = uris.drop(1), fromOtherApp = true)
+    }
+
+    /** Opened by ACTION_EDIT: the saved files go back to the caller (setResult), then the activity finishes. */
+    private var returnsResult = false
+    private val savedUris = ArrayList<Uri>()
+
+    /** A file another app sent that can't be edited: a toast (a message would close with the activity), then back to that app. */
+    private fun refuse(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+        finish()
+    }
+
+    private fun returnResult(file: File, uri: Uri?, last: Boolean) {
+        savedUris.add(uri ?: FileProvider.getUriForFile(this, "$packageName.files", file))
+        val data = Intent().setData(savedUris[0]).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (savedUris.size > 1) {
+            data.clipData = ClipData.newRawUri(null, savedUris[0]).apply { savedUris.drop(1).forEach { addItem(ClipData.Item(it)) } }
+        }
+        setResult(RESULT_OK, data)
+        if (last) {
+            Toast.makeText(this, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
+            finish()
+        }
     }
 
     /** Opens [uri], or appends it with [append]; [then] are appended in order once it is open. */
-    fun openUri(uri: Uri, append: Boolean, then: List<Uri> = emptyList()) {
+    fun openUri(uri: Uri, append: Boolean, then: List<Uri> = emptyList(), fromOtherApp: Boolean = false) {
         app.appScope.launch {
             val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
             val afterOpen = if (then.isEmpty()) null else ({ appendAll(then) })
+            val onFail = if (fromOtherApp) ::refuse else null
             when {
                 path == null && append -> app.state.appendCopy(uri)
-                path == null -> app.state.openCopy(uri, afterOpen)
+                path == null -> app.state.openCopy(uri, afterOpen, onFail)
                 append -> app.state.append(path)
-                else -> app.state.open(path, afterOpen)
+                else -> app.state.open(path, afterOpen, onFail)
             }
         }
     }
@@ -344,11 +373,19 @@ class MainActivity : ComponentActivity() {
 
     private fun save(editor: CutEditor, replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean) {
         val r = editor.saveRequest(replaceOriginal, withoutSound)
-        val onSaved = { _: File, replaced: Boolean ->
+        val files = if (eachBlock) r.cut.segments.count { !it.removed } else 1
+        var saved = 0
+        val forCaller = returnsResult
+        val onSaved = { file: File, uri: Uri?, replaced: Boolean ->
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.
             if (replaced && open) app.state.closeEditor(keepDraft = false)
             if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.refreshDrafts(after = editor.dropDraft())
+            if (forCaller && !isFinishing) {
+                val last = ++saved == files
+                if (last && (app.state.screen as? Screen.Editing)?.editor === editor) app.state.closeEditor(keepDraft = false)
+                returnResult(file, uri, last)
+            }
         }
         app.saves.save(r, editor.isVideo, eachBlock, onSaved)
     }

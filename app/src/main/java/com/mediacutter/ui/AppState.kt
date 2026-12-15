@@ -60,16 +60,22 @@ class AppState(private val app: MediaCutterApp) {
     }
 
     /** Opens [path] in the editor; a file that can't be edited says why and stays on the home screen. */
-    fun open(path: String, afterOpen: (() -> Unit)? = null) = startOpen(File(path).name, path = path, copyOf = null, afterOpen)
+    fun open(path: String, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
+        startOpen(File(path).name, path = path, copyOf = null, afterOpen, onFail)
 
     /**
      * Opens a file the app can't reach by path: it is copied to the cache first (with progress and
      * Stop), and the cut is saved to shared storage. The copy is deleted when the editor closes.
      */
-    fun openCopy(uri: Uri, afterOpen: (() -> Unit)? = null) = startOpen("…", path = null, copyOf = uri, afterOpen)
+    fun openCopy(uri: Uri, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
+        startOpen("…", path = null, copyOf = uri, afterOpen, onFail)
 
-    /** [afterOpen] runs once the editor shows the file (shared files appended to it). */
-    private fun startOpen(name: String, path: String?, copyOf: Uri?, afterOpen: (() -> Unit)?) {
+    /**
+     * [afterOpen] runs once the editor shows the file (shared files appended to it); [onFail] gets
+     * why it can't be edited instead of the message at the bottom.
+     */
+    private fun startOpen(name: String, path: String?, copyOf: Uri?, afterOpen: (() -> Unit)?, onFail: ((String) -> Unit)?) {
+        val fail = { text: String -> if (onFail != null) onFail(text) else app.messages.show(text) }
         openJob?.cancel()
         closeEditor()
         screen = Screen.Opening(name, 0f, copying = copyOf != null)
@@ -102,19 +108,19 @@ class AppState(private val app: MediaCutterApp) {
             } catch (e: IOException) {
                 Log.w(TAG, "Can't copy $copyOf", e)
                 screen = Screen.Home
-                app.messages.show("Can't read this file: ${e.message ?: e.javaClass.simpleName}")
+                fail("Can't read this file: ${e.message ?: e.javaClass.simpleName}")
                 return@launch
             } catch (e: SecurityException) {
                 Log.w(TAG, "Can't copy $copyOf", e)
                 screen = Screen.Home
-                app.messages.show("The other app no longer lets this file be read. Open it again from there.")
+                fail("The other app no longer lets this file be read. Open it again from there.")
                 return@launch
             }
             when (opened) {
                 is Opened.Unsupported -> {
                     dropCopy(copy)
                     screen = Screen.Home
-                    app.messages.show(opened.message)
+                    fail(opened.message)
                 }
                 is Opened.Ok -> {
                     val c = copy
