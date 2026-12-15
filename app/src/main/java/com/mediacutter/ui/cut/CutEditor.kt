@@ -199,10 +199,13 @@ class CutEditor(
     /** Unites the runs of neighbouring blocks among [indices] that go on in the same file. */
     fun merge(indices: Collection<Int>) = apply(cut.merge(indices))
 
-    /** Drags the edge before block [i] to [frame]; one undo step per drag ([dragId]). */
-    fun moveBoundary(i: Int, frame: Int, dragId: Int) {
-        val f = if (keyframeMode) table(cut[i].source).nearestKeyframe(frame) else frame
-        apply(cut.moveBoundary(i, f), group = "edge$dragId")
+    /**
+     * Drags the edge before block [i] of [base], the cut when the drag began, to [frame]; one undo
+     * step per drag ([dragId]). Blocks the edge passed over come back when it is dragged back.
+     */
+    fun moveBoundary(base: Cut, i: Int, frame: Int, dragId: Int) {
+        val f = if (keyframeMode) table(base[i].source).nearestKeyframe(frame) else frame
+        apply(base.moveBoundary(i, f), group = "edge$dragId")
     }
 
     fun move(from: Int, to: Int) = apply(cut.move(from, to))

@@ -121,16 +121,38 @@ class Cut(val segments: List<Segment>) {
     /** Whether the boundary before segment [i] can be dragged: its neighbour before goes on in the same source. */
     fun movable(i: Int) = i in 1 until size && segments[i - 1].continuedBy(segments[i])
 
-    /** The frame range the boundary before segment [i] can move in (the new first frame of [i]). */
-    fun boundaryRange(i: Int): IntRange =
-        if (!movable(i)) IntRange.EMPTY else (segments[i - 1].first + 1)..segments[i].last
+    /**
+     * The frame range the boundary before segment [i] can move in (the new first frame after it):
+     * across the neighbours on both sides that go on in the same source, leaving a frame at each end.
+     */
+    fun boundaryRange(i: Int): IntRange {
+        if (!movable(i)) return IntRange.EMPTY
+        var lo = i - 1
+        while (lo > 0 && segments[lo - 1].continuedBy(segments[lo])) lo--
+        var hi = i
+        while (hi + 1 < size && segments[hi].continuedBy(segments[hi + 1])) hi++
+        return (segments[lo].first + 1)..segments[hi].last
+    }
 
-    /** Moves the boundary before segment [i] so that [i] starts at [newFirst]; it becomes a user boundary. */
+    /**
+     * Moves the boundary before segment [i] so that the frames after it start at [newFirst]; it
+     * becomes a user boundary. Blocks it passes over join the side it is dragged from.
+     */
     fun moveBoundary(i: Int, newFirst: Int): Cut {
         if (!movable(i)) return this
         val f = newFirst.coerceIn(boundaryRange(i))
         val a = segments[i - 1]
         val b = segments[i]
+        if (f > b.last) {
+            var j = i + 1
+            while (segments[j].last < f) j++
+            return replace(i - 1, j, listOf(a.copy(last = f - 1), segments[j].copy(first = f, boundary = BoundaryKind.USER)))
+        }
+        if (f <= a.first) {
+            var j = i - 2
+            while (segments[j].first >= f) j--
+            return replace(j, i, listOf(segments[j].copy(last = f - 1), b.copy(first = f, boundary = BoundaryKind.USER)))
+        }
         if (f == b.first && b.boundary == BoundaryKind.USER) return this
         return replace(i - 1, i, listOf(a.copy(last = f - 1), b.copy(first = f, boundary = BoundaryKind.USER)))
     }

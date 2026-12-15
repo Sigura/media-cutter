@@ -50,6 +50,18 @@ class CutTest {
     }
 
     @Test
+    fun moveBoundaryPassesOverBlocksOfTheSameRun() {
+        // A removed first scene dragged past the next one used to leave that one as a single kept frame.
+        val c = Cut.whole(0, 300).split(p(100)).split(p(200)).toggle(0)
+        assertEquals(1..299, c.boundaryRange(1))
+        assertEquals(listOf(Triple(0, 249, true), Triple(250, 299, false)), ranges(c.moveBoundary(1, 250)))
+        assertEquals(BoundaryKind.USER, c.moveBoundary(1, 250)[1].boundary)
+        assertEquals(listOf(Triple(0, 49, true), Triple(50, 299, false)), ranges(c.moveBoundary(2, 50)))
+        val moved = Cut.whole(0, 300).split(p(100)).split(p(200)).move(2, 0)
+        assertEquals(1..199, moved.boundaryRange(2))
+    }
+
+    @Test
     fun mergeKeepsTheFirstState() {
         val c = Cut.whole(0, 100).split(p(50)).toggle(1)
         assertEquals(listOf(Triple(0, 99, false)), ranges(c.mergeWithNext(0)))

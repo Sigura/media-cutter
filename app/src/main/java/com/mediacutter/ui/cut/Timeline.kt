@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.sp
 import com.mediacutter.data.media.ThumbRequest
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.domain.BoundaryKind
+import com.mediacutter.domain.Cut
 import com.mediacutter.domain.FramePos
 import com.mediacutter.domain.GroupLabel
 import com.mediacutter.domain.Ruler
@@ -187,6 +188,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                         var pinchStart = 0f
                         var zoomAtPinch = zoom.pxPerFrame
                         var lastSnap: Int? = null
+                        var dragBase: Cut? = null
                         var pointerX = x0
                         // A long press near any movable boundary grabs it, selected block or not.
                         val downAt = System.currentTimeMillis()
@@ -236,9 +238,10 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                                 if (atEdge) ed.step(if (pointerX < edgePx) -maxOf(1, (6 / zoom.pxPerFrame).toInt()) else maxOf(1, (6 / zoom.pxPerFrame).toInt()))
                                 val lay = layout()
                                 val sc = lay.centreOf(ed.current, ed.currentIndex) - size.width / 2f
-                                val seg = ed.cut[edge]
+                                val base = dragBase ?: ed.cut.also { dragBase = it }
+                                val seg = base[edge]
                                 val under = lay.positionAt(pointerX + sc)
-                                val range = ed.cut.boundaryRange(edge)
+                                val range = base.boundaryRange(edge)
                                 if (range.isEmpty()) continue
                                 var f = if (under.source == seg.source) under.frame else seg.first
                                 f = f.coerceIn(range)
@@ -252,7 +255,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                                 if (snapped != null && snapped != lastSnap) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 lastSnap = snapped
                                 f = snapped ?: f
-                                ed.moveBoundary(edge, f, dragId)
+                                ed.moveBoundary(base, edge, f, dragId)
                                 preview.show(FramePos(seg.source, f))
                             } else if (pressed.isNotEmpty()) {
                                 val lay = layout()
