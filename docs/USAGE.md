@@ -27,14 +27,14 @@ The app looks for scene changes in the background and splits the cut at them. Bl
 
 ### Dataset clips
 
-*Dataset clips…* in ⋮ turns a video into fixed-length training clips, picked the way `make_clips.py` picks them. Between scene cuts and black or white frames, windows of 121 frames at 24 fps (5.04 s) are packed from the start of each stretch. What is left over, stretches shorter than a window, and windows where almost nothing moves (median frame difference under 0.4) are removed. At most 3 windows per file are kept, evenly spread. *Frames* (in steps of 8, since the model wants 8k + 1) and *Per file* (*All*, or a number) are in the dialog; *Apply* replaces the cut, and *Undo* brings the old one back. Windows go by time, so a 30 fps video gives 151-frame windows that are 121 frames once resampled to 24 fps. The whole file must be analysed first (*Find scenes*). Then save with *Each kept block as its own file*.
+*Dataset clips…* in ⋮ turns a video into fixed-length training clips, picked the way `make_clips.py` picks them. Between scene cuts and black or white frames, windows of 121 frames at 24 fps (5.04 s) are packed from the start of each stretch. What is left over, stretches shorter than a window, and windows where almost nothing moves (median frame difference under 0.4) are removed. At most 3 windows per file are kept, evenly spread. *Frames* (in steps of 8, since the model wants 8k + 1) and *Per file* (*All*, or a number) are in the dialog; *Apply* replaces the cut, and *Undo* brings the old one back; after that, a new value applies at once, and *Save clips…* opens *Save* with *Each kept block as its own file* ticked. Windows go by time, so a 30 fps video gives 151-frame windows that are 121 frames once resampled to 24 fps. The whole file must be analysed first (*Find scenes*).
 
 ### Settings
 
 From home or from ⋮ in the editor:
 
-- **Scenes.** *Scene sensitivity* (fewer or more scenes), *Longest group* and *Shortest group*: sliders whose first position is *Off*. With a file open, *Auto* picks both from its scenes (see below), and the screen shows how many blocks the cut has.
-- **Saving videos.** *Exact* or *No quality loss*, and the *Quality* of an exact save.
+- **Scenes.** *Scene sensitivity* (fewer or more scenes), *Longest group* and *Shortest group*: sliders whose first position is *Off*. With a file open, *Auto* picks both from its scenes (see below) and says how many scenes it went by, and the screen shows how many blocks the cut has.
+- **Saving videos.** *Exact* or *No quality loss*, and for *Exact* the *Quality*.
 - **Timeline.** *Hide removed*.
 
 *Auto* needs the scene analysis of at least part of the file. It takes the lengths of the ordinary groups between hard cuts (not blank or static) and their median m: *Longest group* = 2 × m, between 2 and 30 s; *Shortest group* = m / 4, at most 2 s and a third of *Longest*, *Off* under 0.3 s. A file without cuts gets *Longest* = its length / 12 and no *Shortest*. *Longest* is raised so a file gives at most 200 blocks. Both land on the nearest slider position.
