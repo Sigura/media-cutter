@@ -62,4 +62,27 @@ class SeamsTest {
         assertEquals(grey(100)[0], far.canvas(AnimOut(0, 5, true, fade))[0])
         assertTrue(Seams.MAX_DIFF < 100f)
     }
+
+    @Test
+    fun videoSeamsAndClipFades() {
+        val t = FrameTable(LongArray(100) { it * 40_000L }, BooleanArray(100) { true }, 4_000_000)
+        val cut = Cut.whole(0, 100).split(FramePos(0, 40)).duplicate(0) // [0..39][0..39][40..99]
+        val clips = ExportPlan.clips(cut, { t }, false) // 0..39, 0..99
+        val seams = Seams.videoSeams(clips)
+        assertEquals(listOf(Seams.VideoSeam(1, FramePos(0, 39), FramePos(0, 0))), seams)
+        val f = Seams.clipFades(clips, seams, { t })
+        // Clip 0 ends with frames 32..39 at −1/9 … −8/9; clip 1 starts with 8/9 … 1/9.
+        assertEquals(8, f[0].size)
+        assertEquals(Seams.ClipFade(32 * 40_000L, afterSeam = false, weight = -1f / 9), f[0][0])
+        assertEquals(Seams.ClipFade(0, afterSeam = true, weight = 8f / 9), f[1][0])
+        assertEquals(-8f / 9, f[0][7].weight, 1e-6f)
+    }
+
+    @Test
+    fun residualDecodesToApply() {
+        val r = Seams.residual(intArrayOf(0xFF6E0000.toInt()), intArrayOf(0xFF640000.toInt()))[0]
+        // Red: (110 − 100) / 2 + 127.5 = 132.5 → 133; green and blue 128.
+        assertEquals(0xFF858080.toInt(), r)
+    }
 }
+

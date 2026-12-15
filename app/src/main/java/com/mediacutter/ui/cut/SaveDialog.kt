@@ -51,7 +51,7 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
     var withoutSound by remember { mutableStateOf(false) }
     var eachBlock by remember { mutableStateOf(false) }
     var smooth by remember { mutableStateOf(true) }
-    val seams = !editor.isVideo && Seams.find(editor.cut).isNotEmpty()
+    val seams = (!editor.isVideo || editor.settings.saveMode == SaveMode.EXACT) && Seams.find(editor.cut).isNotEmpty()
     val kept = editor.cut.segments.count { !it.removed }
     val src = editor.sources[0].file
     val ext = saveExtension(editor)

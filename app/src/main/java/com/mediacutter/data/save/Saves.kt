@@ -19,6 +19,7 @@ import androidx.media3.transformer.Composition
 import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
@@ -264,6 +265,7 @@ class Saves(
             File(dir, targetName(r, "mp4", dir))
         }
         val part = File(target.path + ".part")
+        val seams = if (r.smoothSeams && !r.keyframes) withContext(Dispatchers.IO) { seamEffects(r, clips) } else emptyList()
         return withPart(part) {
             val outcome = CompletableDeferred<Outcome>()
             var note: String? = null
@@ -302,7 +304,7 @@ class Saves(
                 }
             }
             val result = try {
-                transformer.start(composition(r, clips), part.path)
+                transformer.start(composition(r, clips, seams), part.path)
                 outcome.await()
             } catch (e: IllegalArgumentException) {
                 Outcome.Failed(ExportException.createForUnexpected(e))
@@ -485,6 +487,21 @@ class Saves(
         )
     }
 
+    /** Per clip, the [SeamEffect] of its seams with a duplicated block, or null; reads the seams' end frames. */
+    private fun seamEffects(r: SaveRequest, clips: List<Clip>): List<SeamEffect?> {
+        val seams = Seams.videoSeams(clips)
+        if (seams.isEmpty()) return emptyList()
+        val residuals = seams.associate { it.clip to SeamEffect.residual(r.sources, r.tables, it.a, it.b) }
+        val fades = Seams.clipFades(clips, seams, r.tables::get)
+        return clips.indices.map { i ->
+            val before = residuals[i]
+            val after = residuals[i + 1]
+            if (fades[i].isEmpty() || before == null && after == null) return@map null
+            val t = r.tables[clips[i].source]
+            SeamEffect(fades[i], before, after, toleranceUs = t.spanUs(clips[i].first, clips[i].first) / 2)
+        }
+    }
+
     private companion object {
         /** Failures a sound track the device can't decode may cause. */
         val SOUND_SUSPECTS = setOf(
@@ -499,8 +516,8 @@ class Saves(
      * One clipped item per kept block, in one sequence. Clip times are the table's (container time
      * minus the first sample's), assumed equal to Transformer's positions (**verify**, as for seeks).
      */
-    private fun composition(r: SaveRequest, clips: List<Clip>): Composition {
-        val items = clips.map { c ->
+    private fun composition(r: SaveRequest, clips: List<Clip>, seams: List<SeamEffect?>): Composition {
+        val items = clips.mapIndexed { i, c ->
             val t = r.tables[c.source]
             val clipping = MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionUs(c.startUs)
@@ -508,7 +525,9 @@ class Saves(
                 .setStartsAtKeyFrame(r.keyframes)
                 .build()
             val item = MediaItem.Builder().setUri(Uri.fromFile(r.sources[c.source])).setClippingConfiguration(clipping).build()
-            EditedMediaItem.Builder(item).setRemoveAudio(r.withoutSound).build()
+            val b = EditedMediaItem.Builder(item).setRemoveAudio(r.withoutSound)
+            seams.getOrNull(i)?.let { b.setEffects(Effects(emptyList(), listOf(it))) }
+            b.build()
         }
         return Composition.Builder(EditedMediaItemSequence.Builder(items).build())
             .setTransmuxVideo(r.keyframes)
