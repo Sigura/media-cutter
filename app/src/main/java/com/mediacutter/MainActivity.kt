@@ -390,6 +390,7 @@ class MainActivity : ComponentActivity() {
                 editor, thumbs, preview,
                 CutActions(back = ::closeEditor, save = { saving = true }, append = onAppend, settings = { app.state.settingsOpen = true }, desktop = desktop, tv = tv),
                 tabletopHinge = hinge?.bounds,
+                covered = app.state.settingsOpen,
             )
         }
     }

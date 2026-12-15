@@ -26,6 +26,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,10 +50,13 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(settings: CutSettings, onChange: ((CutSettings) -> CutSettings) -> Unit, editor: CutEditor?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    // Focus leaves the editor underneath, so its keys (Space, Delete, S, …) don't act on the cut meanwhile.
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
     Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = Color.White) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                IconButton(onClick = onBack, modifier = Modifier.focusRequester(focus)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 Text("Settings", fontSize = 20.sp)
             }
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {

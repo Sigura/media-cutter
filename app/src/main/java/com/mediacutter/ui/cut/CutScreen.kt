@@ -122,7 +122,11 @@ private class KeyHold {
  * The keys act while the screen itself has focus; `Tab` moves into the buttons, `Esc` comes back.
  */
 @Composable
-fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: android.graphics.Rect? = null) {
+fun CutScreen(
+    editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: android.graphics.Rect? = null,
+    /** A screen over the editor (Settings) has the keys; the editor takes them back when it closes. */
+    covered: Boolean = false,
+) {
     val zoom = remember { TimelineZoom() }
     val focus = remember { FocusRequester() }
     var scenesOpen by remember { mutableStateOf(false) }
@@ -130,8 +134,8 @@ fun CutScreen(editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutA
     var rootFocused by remember { mutableStateOf(false) }
     var topInWindow by remember { mutableStateOf(0f) }
     val hold = remember { KeyHold() }
-    // Also when ⋮ closes, so the remote's keys work on the screen again (**verify** on TV).
-    LaunchedEffect(menu) { if (!menu) focus.requestFocus() }
+    // Also when ⋮ or Settings closes, so the remote's keys work on the screen again (**verify** on TV).
+    LaunchedEffect(menu, covered) { if (!menu && !covered) focus.requestFocus() }
     // While not playing, the preview follows the playhead (scrub, steps, jumps).
     LaunchedEffect(editor.current, preview.playing) {
         if (!preview.playing) preview.show(editor.current)
