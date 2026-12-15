@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.mediacutter.data.CutSettings
 import com.mediacutter.data.SaveMode
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.domain.GroupLabel
@@ -414,7 +415,12 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
             }
         }
     }
-    if (dataset) DatasetDialog(editor) { dataset = false }
+    if (dataset) {
+        DatasetDialog(editor, onSave = {
+            dataset = false
+            actions.save()
+        }) { dataset = false }
+    }
 }
 
 @Composable
@@ -438,12 +444,24 @@ private fun Action(icon: ImageVector, label: String, enabled: Boolean = true, mo
  * most a few per file; *Save* → *Each kept block as its own file* writes them.
  */
 @Composable
-private fun DatasetDialog(editor: CutEditor, onDismiss: () -> Unit) {
+private fun DatasetDialog(editor: CutEditor, onSave: () -> Unit, onDismiss: () -> Unit) {
     val s = editor.settings
+    val kept = editor.cut.segments.count { !it.removed }
+    // Once applied, a new value applies again at once, so the count below follows it.
+    fun change(f: (CutSettings) -> CutSettings) {
+        val applied = editor.isDatasetCut
+        editor.updateSettings(f)
+        if (applied) editor.datasetClips()
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = { editor.datasetClips() }, enabled = editor.canDatasetClips) { Text("Apply") }
+            // Applied and unchanged since: the next step is saving the clips.
+            if (editor.isDatasetCut && kept > 0) {
+                TextButton(onClick = onSave) { Text("Save clips…") }
+            } else {
+                TextButton(onClick = { editor.datasetClips() }, enabled = editor.canDatasetClips) { Text("Apply") }
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         title = { Text("Dataset clips") },
@@ -453,18 +471,23 @@ private fun DatasetDialog(editor: CutEditor, onDismiss: () -> Unit) {
                 Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Frames", Modifier.weight(1f))
                     // LTX needs 8k + 1 frames.
-                    TextButton(onClick = { editor.updateSettings { it.copy(clipFrames = (it.clipFrames - 8).coerceAtLeast(9)) } }) { Text("−8") }
+                    TextButton(onClick = { change { it.copy(clipFrames = (it.clipFrames - 8).coerceAtLeast(9)) } }) { Text("−8") }
                     Text("${s.clipFrames}")
-                    TextButton(onClick = { editor.updateSettings { it.copy(clipFrames = (it.clipFrames + 8).coerceAtMost(481)) } }) { Text("+8") }
+                    TextButton(onClick = { change { it.copy(clipFrames = (it.clipFrames + 8).coerceAtMost(481)) } }) { Text("+8") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Per file", Modifier.weight(1f))
-                    TextButton(onClick = { editor.updateSettings { it.copy(clipsPerFile = (it.clipsPerFile - 1).coerceAtLeast(0)) } }) { Text("−") }
+                    TextButton(onClick = { change { it.copy(clipsPerFile = (it.clipsPerFile - 1).coerceAtLeast(0)) } }) { Text("−") }
                     Text(if (s.clipsPerFile <= 0) "All" else "${s.clipsPerFile}")
-                    TextButton(onClick = { editor.updateSettings { it.copy(clipsPerFile = it.clipsPerFile + 1) } }) { Text("+") }
+                    TextButton(onClick = { change { it.copy(clipsPerFile = it.clipsPerFile + 1) } }) { Text("+") }
                 }
                 Text(
-                    if (editor.canDatasetClips) "${editor.cut.segments.count { !it.removed }} blocks kept. Save each kept block as its own file to write the clips." else "Find scenes first: the whole file must be analysed.",
+                    when {
+                        !editor.canDatasetClips -> "Find scenes first: the whole file must be analysed."
+                        editor.isDatasetCut && kept == 0 -> "No window fits: no stretch between cuts is long enough and moving. Try fewer frames or lower sensitivity."
+                        editor.isDatasetCut -> "$kept clips. Save clips… saves each as its own file; Undo brings back the cut before."
+                        else -> "Apply replaces the cut with the clips; Undo brings it back."
+                    },
                     Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

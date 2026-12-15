@@ -326,16 +326,24 @@ class CutEditor(
         updateSettings { it.copy(limitSec = longest, minSec = shortest) }
     }
 
+    /** The cut [datasetClips] made, until it is edited. */
+    private var datasetCut by mutableStateOf<Cut?>(null)
+    val isDatasetCut: Boolean get() = datasetCut != null && datasetCut === cut
+
     /** *Dataset clips* needs every file analysed to the end. */
     val canDatasetClips: Boolean get() = tables.all { it.complete }
 
-    /** Replaces the cut with the dataset windows of every file ([DatasetClips]); one undo step. */
+    /**
+     * Replaces the cut with the dataset windows of every file ([DatasetClips]). Applying again
+     * soon after (new frames or count per file) stays one undo step.
+     */
     fun datasetClips() {
         if (!canDatasetClips) return
         val off = SceneParams(settings.sensitivity, limitSec = 0.0, minSec = 0.0)
         val windowUs = DatasetClips.windowUs(settings.clipFrames)
         val windows = tables.map { t -> DatasetClips.windows(t.diff, Scenes.detect(t, off), windowUs, settings.clipsPerFile, t::timeUs) }
-        apply(DatasetClips.cut(tables.map { it.count }, windows))
+        apply(DatasetClips.cut(tables.map { it.count }, windows), group = "dataset")
+        datasetCut = cut
         select(null)
     }
 

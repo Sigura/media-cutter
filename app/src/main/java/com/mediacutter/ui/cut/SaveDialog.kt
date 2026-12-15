@@ -49,7 +49,8 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
     @Suppress("UNUSED_VARIABLE") val v = editor.version
     var replace by remember { mutableStateOf(true) }
     var withoutSound by remember { mutableStateOf(false) }
-    var eachBlock by remember { mutableStateOf(false) }
+    // Dataset clips are meant to be saved one file each.
+    var eachBlock by remember { mutableStateOf(editor.isDatasetCut && editor.cut.segments.count { !it.removed } > 1) }
     var smooth by remember { mutableStateOf(true) }
     val seams = (!editor.isVideo || editor.settings.saveMode == SaveMode.EXACT) && Seams.find(editor.cut).isNotEmpty()
     val kept = editor.cut.segments.count { !it.removed }
