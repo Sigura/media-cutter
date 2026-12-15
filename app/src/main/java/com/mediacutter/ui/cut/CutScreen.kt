@@ -89,7 +89,7 @@ import com.mediacutter.data.SaveMode
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.domain.GroupLabel
 import com.mediacutter.domain.Ruler
-import com.mediacutter.domain.SceneParams
+import com.mediacutter.domain.DatasetClips
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -348,6 +348,7 @@ private fun RepeatButton(icon: ImageVector, label: String, onStep: () -> Unit) {
 @Composable
 private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, menu: Boolean, onMenu: (Boolean) -> Unit, onScenes: (() -> Unit)?) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
+    var dataset by remember { mutableStateOf(false) }
     val i = editor.selected.takeIf { it >= 0 } ?: editor.currentIndex
     val removed = editor.cut[i.coerceIn(0, editor.cut.size - 1)].removed
     Row(Modifier.fillMaxWidth().background(Color(0xFF14181D)).padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -387,6 +388,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
                 item("Remove all static", editor.cut.segments.any { it.label == GroupLabel.STATIC && !it.removed }) { editor.removeAll(GroupLabel.STATIC) }()
                 item("Remove all blank", editor.cut.segments.any { it.label == GroupLabel.BLANK && !it.removed }) { editor.removeAll(GroupLabel.BLANK) }()
                 item("Find scenes", editor.tables.any { !it.complete } && !editor.analysing) { editor.findScenes() }()
+                if (editor.isVideo) item("Dataset clips…") { dataset = true }()
                 item("Settings…") { actions.settings() }()
                 HorizontalDivider()
                 if (editor.isVideo) {
@@ -408,6 +410,7 @@ private fun ActionBar(editor: CutEditor, preview: Preview, actions: CutActions, 
             }
         }
     }
+    if (dataset) DatasetDialog(editor) { dataset = false }
 }
 
 @Composable
@@ -424,4 +427,43 @@ private fun Action(icon: ImageVector, label: String, enabled: Boolean = true, mo
         Icon(icon, label, tint = if (enabled) Color.White else Color.Gray)
         Text(label, color = if (enabled) Color(0xFFCFD8E3) else Color.Gray, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/**
+ * *Dataset clips* (todo §14.2): fixed windows between cuts, static ones and leftovers removed, at
+ * most a few per file; *Save* → *Each kept block as its own file* writes them.
+ */
+@Composable
+private fun DatasetDialog(editor: CutEditor, onDismiss: () -> Unit) {
+    val s = editor.settings
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = { editor.datasetClips() }, enabled = editor.canDatasetClips) { Text("Apply") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        title = { Text("Dataset clips") },
+        text = {
+            Column {
+                Text("Windows of ${s.clipFrames} frames at 24 fps (${"%.2f".format(s.clipFrames / DatasetClips.FPS)} s) between scene cuts; static windows and what is left over are removed.", fontSize = 13.sp)
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Frames", Modifier.weight(1f))
+                    // LTX needs 8k + 1 frames.
+                    TextButton(onClick = { editor.updateSettings { it.copy(clipFrames = (it.clipFrames - 8).coerceAtLeast(9)) } }) { Text("−8") }
+                    Text("${s.clipFrames}")
+                    TextButton(onClick = { editor.updateSettings { it.copy(clipFrames = (it.clipFrames + 8).coerceAtMost(481)) } }) { Text("+8") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Per file", Modifier.weight(1f))
+                    TextButton(onClick = { editor.updateSettings { it.copy(clipsPerFile = (it.clipsPerFile - 1).coerceAtLeast(0)) } }) { Text("−") }
+                    Text(if (s.clipsPerFile <= 0) "All" else "${s.clipsPerFile}")
+                    TextButton(onClick = { editor.updateSettings { it.copy(clipsPerFile = it.clipsPerFile + 1) } }) { Text("+") }
+                }
+                Text(
+                    if (editor.canDatasetClips) "${editor.cut.segments.count { !it.removed }} blocks kept. Save each kept block as its own file to write the clips." else "Find scenes first: the whole file must be analysed.",
+                    Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
 }

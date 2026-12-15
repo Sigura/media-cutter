@@ -18,6 +18,7 @@ import com.mediacutter.data.meta.MetaStore
 import com.mediacutter.data.save.SaveRequest
 import com.mediacutter.domain.BoundaryKind
 import com.mediacutter.domain.Cut
+import com.mediacutter.domain.DatasetClips
 import com.mediacutter.domain.CutCodec
 import com.mediacutter.domain.EditHistory
 import com.mediacutter.domain.ExportPlan
@@ -323,6 +324,19 @@ class CutEditor(
         if (totalUs <= 0) return
         val (longest, shortest) = Scenes.auto(shots, totalUs / 1e6)
         updateSettings { it.copy(limitSec = longest, minSec = shortest) }
+    }
+
+    /** *Dataset clips* needs every file analysed to the end. */
+    val canDatasetClips: Boolean get() = tables.all { it.complete }
+
+    /** Replaces the cut with the dataset windows of every file ([DatasetClips]); one undo step. */
+    fun datasetClips() {
+        if (!canDatasetClips) return
+        val off = SceneParams(settings.sensitivity, limitSec = 0.0, minSec = 0.0)
+        val windowUs = DatasetClips.windowUs(settings.clipFrames)
+        val windows = tables.map { t -> DatasetClips.windows(t.diff, Scenes.detect(t, off), windowUs, settings.clipsPerFile, t::timeUs) }
+        apply(DatasetClips.cut(tables.map { it.count }, windows))
+        select(null)
     }
 
     private fun regroup(source: Int) {
