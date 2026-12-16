@@ -14,6 +14,7 @@ import com.mediacutter.data.anim.GifCodec
 import com.mediacutter.data.anim.GifIndex
 import com.mediacutter.data.anim.GifInput
 import com.mediacutter.data.anim.GifLzw
+import com.mediacutter.data.anim.GifPalette
 import com.mediacutter.data.anim.GifWriter
 import com.mediacutter.data.anim.PngEncoder
 import com.mediacutter.data.anim.WebpAnim
@@ -171,6 +172,34 @@ class AnimWritersTest {
         for (k in canvases.indices) {
             assertArrayEquals("frame $k", canvases[k], got[k])
             assertEquals((k + 2) * 10, gotDelays[k])
+        }
+    }
+
+    @Test fun lossyGifIsSmallerAndStaysNearTheExactColours() {
+        val rnd = Random(3)
+        val w = 120
+        val h = 80
+        // A gradient with noise: many colours, short LZW strings when exact.
+        val canvas = IntArray(w * h) { i ->
+            val x = i % w
+            val y = i / w
+            fun ch(v: Int) = (v + rnd.nextInt(-12, 13)).coerceIn(0, 255)
+            (0xFF shl 24) or (ch(x * 2) shl 16) or (ch(y * 3) shl 8) or ch(128)
+        }
+        fun encode(lossy: Boolean) = ByteArrayOutputStream().also { o ->
+            GifWriter.writeFrames(w, h, 1, o, noProgress, lossy) { canvas to 10 }
+        }.toByteArray()
+        val exact = encode(false)
+        val lossy = encode(true)
+        assertTrue("lossy ${lossy.size} B < exact ${exact.size} B", lossy.size < exact.size)
+        val a = gifFrames(tmp(exact, "gif")).first[0]
+        val b = gifFrames(tmp(lossy, "gif")).first[0]
+        val limit = GifPalette.LOSSY_DISTANCE
+        for (i in a.indices) {
+            val dr = (a[i] shr 16 and 0xFF) - (b[i] shr 16 and 0xFF)
+            val dg = (a[i] shr 8 and 0xFF) - (b[i] shr 8 and 0xFF)
+            val db = (a[i] and 0xFF) - (b[i] and 0xFF)
+            assertTrue("pixel $i", dr * dr + dg * dg + db * db <= limit * limit)
         }
     }
 

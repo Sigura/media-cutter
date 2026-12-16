@@ -276,7 +276,7 @@ class AppState(private val app: MediaCutterApp) {
         screen = Screen.Combining(s)
         app.appScope.launch {
             s.hevcSupported = withContext(Dispatchers.IO) { app.combines.hevcSupported() }
-            rememberHevc(s)
+            rememberEncoding(s)
             s.dir = combineDir(ch.probed[0], s)
             s.ready(ch.probed, ch.analysis)
             s.choose(layout)
@@ -347,7 +347,7 @@ class AppState(private val app: MediaCutterApp) {
                     )
                 }
                 s.hevcSupported = withContext(Dispatchers.IO) { app.combines.hevcSupported() }
-                rememberHevc(s)
+                rememberEncoding(s)
             } catch (e: InterruptedException) {
                 return@launch
             } catch (e: IOException) {
@@ -368,9 +368,11 @@ class AppState(private val app: MediaCutterApp) {
     private fun combineDir(first: Probed, s: CombineSession): File =
         if (first.file in s.copies) Paths.publicDir(first.input.kind != CombineKind.GIF) else first.file.absoluteFile.parentFile ?: File("/")
 
-    private fun rememberHevc(s: CombineSession) {
+    private fun rememberEncoding(s: CombineSession) {
         s.chooseHevc(app.settings.value.value.hevc)
         s.onHevc = { on -> app.settings.update { it.copy(hevc = on) } }
+        s.chooseLossyGif(app.settings.value.value.lossyGif)
+        s.onLossyGif = { on -> app.settings.update { it.copy(lossyGif = on) } }
     }
 
     /**

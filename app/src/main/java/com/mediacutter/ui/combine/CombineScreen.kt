@@ -120,6 +120,17 @@ class CombineSession(val count: Int) {
         hevc = on
         onHevc(on)
     }
+
+    var lossyGif by mutableStateOf(false)
+        private set
+
+    /** Remembers the choice for the next time. */
+    var onLossyGif: (Boolean) -> Unit = {}
+
+    fun chooseLossyGif(on: Boolean) {
+        lossyGif = on
+        onLossyGif(on)
+    }
     var dir = File("/")
 
     /** Cache copies of files without a path; deleted when the screen closes and no save reads them. */
@@ -159,7 +170,7 @@ class CombineSession(val count: Int) {
 
     fun job(): CombineJob? {
         val p = plan ?: return null
-        return CombineJob(inputs, p, target(p), if (p.layout == Layout.SIDE_BY_SIDE) audioFrom else null, hevc && hevcSupported)
+        return CombineJob(inputs, p, target(p), if (p.layout == Layout.SIDE_BY_SIDE) audioFrom else null, hevc && hevcSupported, lossyGif)
     }
 }
 
@@ -303,6 +314,12 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
         Row(verticalAlignment = Alignment.CenterVertically) {
             Switch(checked = s.hevc, onCheckedChange = s::chooseHevc)
             Text("HEVC (smaller file, not every player has it)", color = Color.White, modifier = Modifier.padding(start = 8.dp))
+        }
+    }
+    if (!s.video) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = s.lossyGif, onCheckedChange = s::chooseLossyGif)
+            Text("Lossy (smaller file, a little noisier)", color = Color.White, modifier = Modifier.padding(start = 8.dp))
         }
     }
     Text("Saved as ${target.name} in ${target.parent}", color = faint, fontSize = 12.sp)

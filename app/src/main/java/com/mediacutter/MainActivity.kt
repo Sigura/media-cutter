@@ -450,15 +450,20 @@ class MainActivity : ComponentActivity() {
         val files = if (eachBlock) r.cut.segments.count { !it.removed } else 1
         var saved = 0
         val forCaller = returnsResult
+        val backToCaller = fromOtherApp
         val onSaved = { file: File, uri: Uri?, replaced: Boolean ->
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.
             if (replaced && open) app.state.closeEditor(keepDraft = false)
             if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.refreshDrafts(after = editor.dropDraft())
-            if (forCaller && !isFinishing) {
+            if ((forCaller || backToCaller) && !isFinishing) {
                 val last = ++saved == files
                 if (last && (app.state.screen as? Screen.Editing)?.editor === editor) app.state.closeEditor(keepDraft = false)
-                returnResult(file, uri, last)
+                if (forCaller) returnResult(file, uri, last)
+                else if (last) {
+                    Toast.makeText(this, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
             }
         }
         app.saves.save(r, editor.isVideo, eachBlock, onSaved)

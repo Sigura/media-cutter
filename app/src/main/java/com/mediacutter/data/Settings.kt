@@ -26,6 +26,8 @@ data class CutSettings(
     val clipsPerFile: Int = DatasetClips.PER_FILE,
     /** *Combine* writes HEVC instead of H.264 (when the device has an encoder). */
     val hevc: Boolean = false,
+    /** *Combine* writes GIFs with lossy LZW (smaller, a little noisier). */
+    val lossyGif: Boolean = false,
 )
 
 /** The editor's few settings, in SharedPreferences; read once at start (small, so on the main thread is fine). */
@@ -42,6 +44,7 @@ class Settings(context: Context) {
             clipFrames = prefs.getInt("clipFrames", DatasetClips.FRAMES),
             clipsPerFile = prefs.getInt("clipsPerFile", DatasetClips.PER_FILE),
             hevc = prefs.getBoolean("hevc", false),
+            lossyGif = prefs.getBoolean("lossyGif", false),
         ),
     )
     val value: StateFlow<CutSettings> = _value.asStateFlow()
@@ -59,6 +62,7 @@ class Settings(context: Context) {
             .putInt("clipFrames", s.clipFrames)
             .putInt("clipsPerFile", s.clipsPerFile)
             .putBoolean("hevc", s.hevc)
+            .putBoolean("lossyGif", s.lossyGif)
             .apply()
     }
 }

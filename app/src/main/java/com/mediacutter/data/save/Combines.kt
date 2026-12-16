@@ -73,6 +73,7 @@ data class CombineJob(
     /** Side by side: the input whose sound is kept, null for none. */
     val audioFrom: Int?,
     val hevc: Boolean,
+    val lossyGif: Boolean,
 )
 
 /**
@@ -298,14 +299,14 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
             BufferedOutputStream(FileOutputStream(part)).use { o ->
                 if (plan.layout == Layout.SIDE_BY_SIDE) {
                     val delayCs = (100 / plan.fps!!).roundToInt()
-                    GifWriter.writeFrames(plan.width, plan.height, plan.frames!!, o, progress) {
+                    GifWriter.writeFrames(plan.width, plan.height, plan.frames!!, o, progress, job.lossyGif) {
                         out.eraseColor(Color.TRANSPARENT)
                         job.inputs.indices.forEach(::draw)
                         pixels() to delayCs
                     }
                 } else {
                     val order = job.inputs.flatMapIndexed { i, p -> p.anim!!.delaysMs.indices.map { i to it } }
-                    GifWriter.writeFrames(plan.width, plan.height, order.size, o, progress) { k ->
+                    GifWriter.writeFrames(plan.width, plan.height, order.size, o, progress, job.lossyGif) { k ->
                         val (i, f) = order[k]
                         if (i > 0 && f == 0) {
                             decoders[i - 1]?.close()
