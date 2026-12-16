@@ -256,6 +256,7 @@ class MainActivity : ComponentActivity() {
                         app.state.startCombine(s.session, returnTo)
                     },
                     onOpen = { app.state.open(it.path) },
+                    onRemove = { app.state.removeFromCombine(s.session, it) },
                     onClose = ::closeCombine,
                 )
             }

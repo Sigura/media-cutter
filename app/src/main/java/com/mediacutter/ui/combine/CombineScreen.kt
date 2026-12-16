@@ -28,7 +28,11 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -65,6 +69,7 @@ import com.mediacutter.domain.Combine
 import com.mediacutter.domain.CombineAnalysis
 import com.mediacutter.domain.CombineChoice
 import com.mediacutter.domain.CombineKind
+import com.mediacutter.domain.CombineOption
 import com.mediacutter.domain.CombinePlan
 import com.mediacutter.domain.Layout
 import com.mediacutter.domain.Loss
@@ -88,7 +93,7 @@ class CombineSession(val count: Int) {
     var analysis by mutableStateOf<CombineAnalysis?>(null)
         private set
 
-    /** Null while the user hasn't picked one. */
+    /** Preselected from [CombineAnalysis.suggested]; null when neither layout is possible. */
     var layout by mutableStateOf<Layout?>(null)
     var planIndex by mutableIntStateOf(0)
 
@@ -113,8 +118,17 @@ class CombineSession(val count: Int) {
     fun ready(probed: List<Probed>, a: CombineAnalysis) {
         inputs = probed
         analysis = a
-        layout = (a.choice as? CombineChoice.Direct)?.layout
+        choose(a.suggested)
         audioFrom = probed.indexOfFirst { it.input.hasAudio }.takeIf { it >= 0 }
+    }
+
+    /** [probed] without the file that was at [removed]: the chosen layout stays while it is still possible. */
+    fun removed(removed: Int, probed: List<Probed>, a: CombineAnalysis) {
+        inputs = probed
+        analysis = a
+        val l = layout
+        if (l == null || !a.option(l).possible) choose(a.suggested) else planIndex = 0
+        audioFrom = audioFrom?.let { if (it == removed) probed.indexOfFirst { p -> p.input.hasAudio }.takeIf { k -> k >= 0 } else if (it > removed) it - 1 else it }
     }
 
     fun choose(l: Layout?) {
@@ -138,19 +152,23 @@ private val faint = Color(0xFF8C98A6)
 private val warn = Color(0xFFFFCC80)
 
 @Composable
-fun CombineScreen(s: CombineSession, running: List<SaveTask>, onStart: () -> Unit, onOpen: (File) -> Unit, onClose: () -> Unit) {
+fun CombineScreen(
+    s: CombineSession,
+    running: List<SaveTask>,
+    onStart: () -> Unit,
+    onOpen: (File) -> Unit,
+    onRemove: (Int) -> Unit,
+    onClose: () -> Unit,
+) {
     val a = s.analysis
-    val back = {
-        if (s.layout != null && a?.choice !is CombineChoice.Direct) s.choose(null) else onClose()
-    }
-    BackHandler { back() }
+    BackHandler { onClose() }
     Column(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = back) { Text("Back") }
-            Text("Combine ${s.count} files", color = Color.White, fontSize = 20.sp)
+            TextButton(onClick = onClose) { Text("Back") }
+            Text("Combine ${if (a == null) s.count else s.inputs.size} files", color = Color.White, fontSize = 20.sp)
         }
         when {
             s.failed != null -> {
@@ -162,26 +180,30 @@ fun CombineScreen(s: CombineSession, running: List<SaveTask>, onStart: () -> Uni
                 LinearProgressIndicator(progress = { (s.reading + s.readingProgress) / s.count }, modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = onClose) { Text("Stop") }
             }
-            a.choice is CombineChoice.Impossible -> {
-                Text("These files can't be combined:", color = Color.White)
-                (a.choice as CombineChoice.Impossible).reasons.forEach { Text("• $it", color = warn) }
-                Inputs(s.inputs)
-            }
-            s.layout == null && a.choice == CombineChoice.Ask -> {
-                Text("How should they play?", color = Color.White, fontSize = 16.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { s.choose(Layout.SIDE_BY_SIDE) }) { Text("Side by side") }
-                    Button(onClick = { s.choose(Layout.ONE_AFTER_ANOTHER) }) { Text("One after another") }
+            s.inputs.size == 1 -> {
+                val f = s.inputs[0].file
+                Text("Only ${f.name} is left: there is nothing to combine.", color = Color.White)
+                if (f in s.copies) {
+                    Text("Share it on its own to cut it.", color = dim)
+                } else {
+                    Button(onClick = { onOpen(f) }) { Text("Open it in the editor") }
                 }
-                Inputs(s.inputs)
             }
-            s.layout == null -> {
-                Text("Both ways lose something. Pick one:", color = Color.White, fontSize = 16.sp)
-                for (l in Layout.entries) a.option(l).best?.let { p -> Card(s.inputs, p) { s.choose(l) } }
-                Inputs(s.inputs)
+            else -> {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (l in Layout.entries) LayoutChoice(a.option(l), selected = s.layout == l, Modifier.weight(1f)) { s.choose(l) }
+                }
+                val c = a.choice
+                if (c is CombineChoice.Impossible) {
+                    Text("These files can't be combined:", color = Color.White)
+                    c.reasons.forEach { Text("• $it", color = warn) }
+                    Text("Remove a file that doesn't belong with ✕ below.", color = dim)
+                } else if (s.layout != null) {
+                    Details(s, running, onStart, onOpen)
+                }
             }
-            else -> Details(s, running, onStart, onOpen)
         }
+        if (a != null) Inputs(s.inputs, onRemove)
         Spacer(Modifier.height(96.dp))
     }
 }
@@ -195,16 +217,25 @@ private fun seconds(us: Long) = String.format(Locale.US, "%.1f s", us / 1e6)
 
 private fun scoreText(p: CombinePlan) = "quality loss ${(p.score * 100).roundToInt()}"
 
+/** One layout to pick: its best plan in short, or why it can't be done (greyed out). */
 @Composable
-private fun Card(inputs: List<Probed>, p: CombinePlan, onClick: () -> Unit) {
+private fun LayoutChoice(o: CombineOption, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val best = o.best
+    val possible = o.possible && best != null
     Column(
-        Modifier.fillMaxWidth().border(1.dp, faint, RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier
+            .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else faint, RoundedCornerShape(8.dp))
+            .selectable(selected = selected, enabled = possible, role = Role.RadioButton, onClick = onClick)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(title(p.layout), color = Color.White, fontSize = 16.sp)
-        LayoutPreview(inputs, p, Modifier.heightIn(max = 140.dp))
-        Text(summary(p) + " · " + scoreText(p), color = dim, fontSize = 13.sp)
-        Losses(p)
+        Text(title(o.layout), color = if (possible) Color.White else faint, fontSize = 15.sp)
+        if (possible) {
+            Text(summary(best!!), color = dim, fontSize = 12.sp)
+            Text(if (best.losses.isEmpty()) "nothing lost" else scoreText(best), color = if (best.losses.isEmpty()) dim else warn, fontSize = 12.sp)
+        } else {
+            Text(o.blockers.firstOrNull().orEmpty(), color = faint, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -222,7 +253,6 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
     // Changes with the plan's layout (the name has `row` or `seq`), so it is looked up again then.
     val exists by produceState(false, target) { value = withContext(Dispatchers.IO) { target.exists() } }
     val busy = running.any { it.name == target.name }
-    Text(title(p.layout), color = Color.White, fontSize = 18.sp)
     LayoutPreview(s.inputs, p, Modifier.heightIn(max = 220.dp))
     Text(summary(p) + " · " + scoreText(p), color = dim)
     Losses(p)
@@ -270,7 +300,6 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
         }
         else -> Button(onClick = onStart) { Text("Combine") }
     }
-    Inputs(s.inputs)
 }
 
 /** The output frame with each input's thumbnail where the plan puts it; one after another shows one frame per input. */
@@ -303,7 +332,7 @@ private fun DrawScope.drawThumb(t: ImageBitmap, topLeft: Offset, box: Size) {
 }
 
 @Composable
-private fun Inputs(inputs: List<Probed>) {
+private fun Inputs(inputs: List<Probed>, onRemove: (Int) -> Unit) {
     Text("Files", color = Color.White, modifier = Modifier.padding(top = 8.dp))
     inputs.forEachIndexed { i, p ->
         val f = p.input
@@ -314,7 +343,7 @@ private fun Inputs(inputs: List<Probed>) {
             } else {
                 Spacer(Modifier.size(40.dp).background(Color(0xFF37474F)))
             }
-            Column(Modifier.padding(start = 10.dp)) {
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
                 Text("${i + 1}. ${p.file.name}", color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val parts = if (f.kind == null) {
                     listOf("not a video or GIF")
@@ -325,6 +354,9 @@ private fun Inputs(inputs: List<Probed>) {
                     )
                 }
                 Text(parts.joinToString(" · "), color = faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (inputs.size > 1) {
+                IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Close, contentDescription = "Remove ${p.file.name}", tint = dim) }
             }
         }
     }

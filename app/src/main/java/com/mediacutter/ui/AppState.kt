@@ -388,6 +388,33 @@ class AppState(private val app: MediaCutterApp) {
         }
     }
 
+    /** Removals run one after another, each on the list the one before left. */
+    private var removing: Job? = null
+
+    /** Takes file [i] out of *Combine* and works out the layouts again; its cache copy goes once no save reads it. */
+    fun removeFromCombine(s: CombineSession, i: Int) {
+        val gone = s.inputs.getOrNull(i) ?: return
+        val previous = removing
+        removing = app.appScope.launch {
+            previous?.join()
+            val before = s.inputs
+            val k = before.indexOfFirst { it === gone }
+            if (k < 0) return@launch
+            val left = before.filterIndexed { j, _ -> j != k }
+            val a = withContext(Dispatchers.IO) { Combine.analyse(left.map { it.input }, app.combines.rules()) }
+            if (left.isNotEmpty() && k == 0) s.dir = combineDir(left[0], s)
+            s.removed(k, left, a)
+            if (gone.file in s.copies) {
+                s.copies.remove(gone.file)
+                // Not in this job: a running save would hold up the next removal.
+                app.appScope.launch {
+                    app.saves.awaitUnused(listOf(gone.file))
+                    withContext(Dispatchers.IO) { Paths.deleteCopy(app, gone.file) }
+                }
+            }
+        }
+    }
+
     fun closeCombine() {
         val s = (screen as? Screen.Combining)?.session ?: return
         openJob?.cancel()

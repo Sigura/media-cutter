@@ -30,6 +30,18 @@ class CombineTest {
     }
 
     @Test
+    fun suggestedLayout() {
+        assertEquals(Layout.SIDE_BY_SIDE, Combine.analyse(listOf(portrait, portrait, portrait)).suggested)
+        assertEquals(Layout.ONE_AFTER_ANOTHER, Combine.analyse(listOf(portrait, video(1920, 1080), portrait)).suggested)
+        assertEquals(null, Combine.analyse(listOf(portrait, gif(270, 480))).suggested)
+        // Both lose something: side by side downscales two files a lot; one after another pads one, which costs less.
+        val compare = Combine.analyse(listOf(portrait, portrait, video(608, 1080)))
+        assertEquals(CombineChoice.Compare, compare.choice)
+        assertTrue(compare.oneAfter.best!!.score < compare.sideBySide.best!!.score)
+        assertEquals(Layout.ONE_AFTER_ANOTHER, compare.suggested)
+    }
+
+    @Test
     fun mixedKindsAreImpossible() {
         val a = Combine.analyse(listOf(portrait, gif(270, 480)))
         val c = a.choice as CombineChoice.Impossible

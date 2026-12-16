@@ -164,6 +164,18 @@ sealed interface CombineChoice {
 
 data class CombineAnalysis(val inputs: List<CombineInput>, val sideBySide: CombineOption, val oneAfter: CombineOption, val choice: CombineChoice) {
     fun option(l: Layout) = if (l == Layout.SIDE_BY_SIDE) sideBySide else oneAfter
+
+    /**
+     * The layout preselected on the screen: the only possible one; side by side when both lose
+     * nothing (the files were made to fit a row); else the one whose best plan loses less.
+     */
+    val suggested: Layout?
+        get() = when (val c = choice) {
+            is CombineChoice.Direct -> c.layout
+            CombineChoice.Ask -> Layout.SIDE_BY_SIDE
+            CombineChoice.Compare -> if (sideBySide.best!!.score <= oneAfter.best!!.score) Layout.SIDE_BY_SIDE else Layout.ONE_AFTER_ANOTHER
+            is CombineChoice.Impossible -> null
+        }
 }
 
 object Combine {
