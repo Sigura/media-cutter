@@ -162,6 +162,18 @@ class AnimWritersTest {
         }
     }
 
+    @Test fun gifOfComposedFramesReadsBack() {
+        val (canvases, _) = gifFrames(tmp(gif(8, 6, gifSource), "gif"))
+        val out = ByteArrayOutputStream()
+        GifWriter.writeFrames(8, 6, canvases.size, out, noProgress) { k -> canvases[k] to (k + 2) }
+        val (got, gotDelays) = gifFrames(tmp(out.toByteArray(), "gif"))
+        assertEquals(canvases.size, got.size)
+        for (k in canvases.indices) {
+            assertArrayEquals("frame $k", canvases[k], got[k])
+            assertEquals((k + 2) * 10, gotDelays[k])
+        }
+    }
+
     @Test fun gifUncutIsCopiedByteForByte() {
         val bytes = gif(8, 6, gifSource)
         val input = GifInput(ArraySource(bytes), GifIndex.scan(ArraySource(bytes)))

@@ -78,6 +78,7 @@ import com.mediacutter.ui.CrashActivity
 import com.mediacutter.ui.Desktop
 import com.mediacutter.ui.Screen
 import com.mediacutter.ui.SettingsScreen
+import com.mediacutter.ui.combine.CombineScreen
 import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
 import com.mediacutter.ui.cut.CutScreen
@@ -135,10 +136,11 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). Several shared files: the first is opened, the rest appended. */
+    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). Several files at once go to *Combine*, in their order. */
     private fun handle(intent: Intent?) {
+        val clip = intent?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
         val uris: List<Uri> = when (intent?.action) {
-            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> listOfNotNull(intent.data)
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> if (clip.size > 1) clip else listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(
                 if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -152,13 +154,15 @@ class MainActivity : ComponentActivity() {
             } else {
                 @Suppress("DEPRECATION")
                 intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-            }.orEmpty()
+            }.orEmpty().ifEmpty { clip }
             else -> emptyList()
         }
-        returnsResult = intent?.action == Intent.ACTION_EDIT && uris.isNotEmpty()
+        returnsResult = intent?.action == Intent.ACTION_EDIT && uris.size == 1
         savedUris.clear()
-        if (uris.isEmpty()) return
-        openUri(uris[0], append = false, then = uris.drop(1), fromOtherApp = true)
+        when {
+            uris.size > 1 -> app.state.combine(uris)
+            uris.size == 1 -> openUri(uris[0], append = false, fromOtherApp = true)
+        }
     }
 
     /** Started by another app with a file: leaving the editor goes back to that app, not to the home screen. */
@@ -167,6 +171,11 @@ class MainActivity : ComponentActivity() {
 
     private fun closeEditor() {
         app.state.closeEditor()
+        if (fromOtherApp) finish()
+    }
+
+    private fun closeCombine() {
+        app.state.closeCombine()
         if (fromOtherApp) finish()
     }
 
@@ -198,26 +207,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Opens [uri], or appends it with [append]; [then] are appended in order once it is open. */
-    fun openUri(uri: Uri, append: Boolean, then: List<Uri> = emptyList(), fromOtherApp: Boolean = false) {
+    /** Opens [uri], or appends it with [append]. */
+    fun openUri(uri: Uri, append: Boolean, fromOtherApp: Boolean = false) {
         app.appScope.launch {
             val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
-            val afterOpen = if (then.isEmpty()) null else ({ appendAll(then) })
             val onFail = if (fromOtherApp) ::refuse else null
             when {
                 path == null && append -> app.state.appendCopy(uri)
-                path == null -> app.state.openCopy(uri, afterOpen, onFail)
+                path == null -> app.state.openCopy(uri, onFail = onFail)
                 append -> app.state.append(path)
-                else -> app.state.open(path, afterOpen, onFail)
-            }
-        }
-    }
-
-    private fun appendAll(uris: List<Uri>) {
-        app.appScope.launch {
-            for (u in uris) {
-                val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, u) }
-                (if (path == null) app.state.appendCopy(u) else app.state.append(path))?.join()
+                else -> app.state.open(path, onFail = onFail)
             }
         }
     }
@@ -247,6 +246,15 @@ class MainActivity : ComponentActivity() {
                 Screen.Home -> Home(onOpen = { pick.launch(mime) })
                 is Screen.Opening -> Opening(s)
                 is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
+                is Screen.Combining -> CombineScreen(
+                    s.session, app.saves.running,
+                    onStart = {
+                        askForNotifications()
+                        app.state.startCombine(s.session)
+                    },
+                    onOpen = { app.state.open(it.path) },
+                    onClose = ::closeCombine,
+                )
             }
             if (app.state.settingsOpen) {
                 val editor = (app.state.screen as? Screen.Editing)?.editor

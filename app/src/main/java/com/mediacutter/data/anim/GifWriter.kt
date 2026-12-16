@@ -55,6 +55,25 @@ object GifWriter {
         out.write(0x3B)
     }
 
+    /**
+     * A looping GIF of [count] full [w]×[h] frames from [frame] (canvas, delay in centiseconds), each
+     * with its own colour table. Every frame clears its area afterwards, so transparent pixels
+     * never show the frame before.
+     */
+    fun writeFrames(w: Int, h: Int, count: Int, out: OutputStream, progress: WriteProgress, frame: (Int) -> Pair<IntArray, Int>) {
+        out.write("GIF89a".toByteArray())
+        out.write(byteArrayOf((w and 0xFF).toByte(), (w shr 8).toByte(), (h and 0xFF).toByte(), (h shr 8).toByte(), 0, 0, 0))
+        // NETSCAPE2.0 application extension: loop forever.
+        out.write(byteArrayOf(0x21, 0xFF.toByte(), 11) + "NETSCAPE2.0".toByteArray() + byteArrayOf(3, 1, 0, 0, 0))
+        val enc = FrameEncoder(w, h)
+        for (k in 0 until count) {
+            if (progress.onFrame(k, count)) throw InterruptedException()
+            val (canvas, delayCs) = frame(k)
+            enc.write(out, canvas, delayCs, disposal = 2)
+        }
+        out.write(0x3B)
+    }
+
     private class Pending(val out: AnimOut, val input: GifInput, val canvas: IntArray?, val disposal: Int) {
         fun write(o: OutputStream, enc: FrameEncoder) {
             val ref = input.index.frames[out.frame]

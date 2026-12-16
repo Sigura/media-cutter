@@ -12,9 +12,14 @@ import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.fs.TAG
+import com.mediacutter.data.media.CombineProbe
 import com.mediacutter.data.media.Opened
+import com.mediacutter.data.media.Probed
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
+import com.mediacutter.domain.Combine
+import com.mediacutter.domain.CombineKind
+import com.mediacutter.ui.combine.CombineSession
 import com.mediacutter.ui.cut.CutEditor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,6 +32,7 @@ sealed interface Screen {
     data object Home : Screen
     data class Opening(val name: String, val progress: Float, val copying: Boolean = false) : Screen
     class Editing(val editor: CutEditor) : Screen
+    class Combining(val session: CombineSession) : Screen
 }
 
 /**
@@ -81,6 +87,7 @@ class AppState(private val app: MediaCutterApp) {
         val fail = { text: String -> if (onFail != null) onFail(text) else app.messages.show(text) }
         openJob?.cancel()
         closeEditor()
+        closeCombine()
         screen = Screen.Opening(name, 0f, copying = copyOf != null)
         openJob = app.appScope.launch {
             val job = coroutineContext[Job]
@@ -234,5 +241,68 @@ class AppState(private val app: MediaCutterApp) {
     fun cancelOpening() {
         openJob?.cancel()
         screen = Screen.Home
+    }
+
+    /** Several files at once: each is read and probed in order, then *Combine* shows what can be done with them. */
+    fun combine(uris: List<Uri>) {
+        openJob?.cancel()
+        closeEditor()
+        closeCombine()
+        val s = CombineSession(uris.size)
+        screen = Screen.Combining(s)
+        openJob = app.appScope.launch {
+            val job = coroutineContext[Job]
+            val cancelled = { job?.isActive != true }
+            val probed = ArrayList<Probed>()
+            try {
+                for ((k, u) in uris.withIndex()) {
+                    s.reading = k
+                    probed.add(
+                        withContext(Dispatchers.IO) {
+                            val path = Paths.fromUri(app, u)
+                            val file = if (path != null) File(path) else Paths.copyToCache(app, u, cancelled) {}.also { s.copies.add(it) }
+                            CombineProbe.probe(file, app.meta, cancelled)
+                        },
+                    )
+                }
+                s.hevcSupported = withContext(Dispatchers.IO) { app.combines.hevcSupported() }
+            } catch (e: InterruptedException) {
+                return@launch
+            } catch (e: IOException) {
+                Log.w(TAG, "Can't read the files to combine", e)
+                s.failed = "Can't read file ${s.reading + 1}: ${e.message ?: e.javaClass.simpleName}"
+                return@launch
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Can't read the files to combine", e)
+                s.failed = "The other app no longer lets file ${s.reading + 1} be read. Share the files again."
+                return@launch
+            }
+            val first = probed[0]
+            s.dir = if (first.file in s.copies) Paths.publicDir(first.input.kind != CombineKind.GIF) else first.file.absoluteFile.parentFile ?: File("/")
+            s.ready(probed, Combine.analyse(probed.map { it.input }))
+        }
+    }
+
+    /** Writes [s]'s chosen plan; the result opens in the editor when *Combine* still shows it. */
+    fun startCombine(s: CombineSession) {
+        val job = s.job() ?: return
+        app.combines.start(job) { f ->
+            app.messages.show(UiMessage("Saved ${f.name}", long = true))
+            if ((screen as? Screen.Combining)?.session === s) open(f.path)
+        }
+    }
+
+    fun closeCombine() {
+        val s = (screen as? Screen.Combining)?.session ?: return
+        openJob?.cancel()
+        screen = Screen.Home
+        if (s.copies.isNotEmpty()) {
+            val gone = s.copies.toList()
+            s.copies.clear()
+            app.appScope.launch {
+                app.saves.awaitUnused(gone)
+                withContext(Dispatchers.IO) { gone.forEach { Paths.deleteCopy(app, it) } }
+            }
+        }
     }
 }

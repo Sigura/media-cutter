@@ -11,7 +11,7 @@
 | Videos the device or the bundled FFmpeg decoders can play (mp4, mkv, webm, avi, ts, …) | ✅ |
 | Animated GIF, WebP and APNG | ✅ |
 | *Open a file* on the home screen; *Open with*, *Edit* and *Share* from other apps (Media Viewer, file managers, galleries); PNG and WebP only under *Edit* and *Share* | ✅ |
-| Several shared files: the first opens, the rest are appended | ✅ |
+| Several shared files (or *Open with* several): *Combine* side by side (2–4 portrait files filling a 16:9 row) or one after another, with the losses of each plan and a quality-loss score; the result opens in the editor | ◐ output not checked on a device |
 | Files without a path (picker, cloud, other apps' storage): copied to the cache with progress, saved to `Movies/MediaCutter` or `Pictures/MediaCutter`, no draft | ◐ not checked on a device |
 | *Edit* from another app returns the saved file to it | ◐ not checked with Google Photos, Samsung Gallery or Files |
 | File type from the extension, or from the first 200 bytes when the extension is missing or wrong | ✅ |
