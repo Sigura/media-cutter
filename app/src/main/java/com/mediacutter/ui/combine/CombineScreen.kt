@@ -7,6 +7,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.material.icons.rounded.DragIndicator
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +56,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,13 +132,19 @@ class CombineSession(val count: Int) {
         audioFrom = probed.indexOfFirst { it.input.hasAudio }.takeIf { it >= 0 }
     }
 
-    /** [probed] without the file that was at [removed]: the chosen layout stays while it is still possible. */
-    fun removed(removed: Int, probed: List<Probed>, a: CombineAnalysis) {
+    /**
+     * The files after a removal or a move: the chosen layout stays while it is still possible, and
+     * the sound stays with its file (the first with sound when that file is gone).
+     */
+    fun changed(probed: List<Probed>, a: CombineAnalysis) {
+        val sound = audioFrom?.let { inputs.getOrNull(it) }
         inputs = probed
         analysis = a
         val l = layout
         if (l == null || !a.option(l).possible) choose(a.suggested) else planIndex = 0
-        audioFrom = audioFrom?.let { if (it == removed) probed.indexOfFirst { p -> p.input.hasAudio }.takeIf { k -> k >= 0 } else if (it > removed) it - 1 else it }
+        if (sound != null) {
+            audioFrom = probed.indexOfFirst { it === sound }.takeIf { it >= 0 } ?: probed.indexOfFirst { it.input.hasAudio }.takeIf { it >= 0 }
+        }
     }
 
     fun choose(l: Layout?) {
@@ -158,6 +174,7 @@ fun CombineScreen(
     onStart: () -> Unit,
     onOpen: (File) -> Unit,
     onRemove: (Int) -> Unit,
+    onMove: (Int, Int) -> Unit,
     onClose: () -> Unit,
 ) {
     val a = s.analysis
@@ -203,7 +220,7 @@ fun CombineScreen(
                 }
             }
         }
-        if (a != null) Inputs(s.inputs, onRemove)
+        if (a != null) Inputs(s.inputs, onRemove, onMove)
         Spacer(Modifier.height(96.dp))
     }
 }
@@ -331,32 +348,108 @@ private fun DrawScope.drawThumb(t: ImageBitmap, topLeft: Offset, box: Size) {
     )
 }
 
+/**
+ * The files in their order. The handle drags a file to another place (as the scenes grid does): the
+ * list shows the order a drop would give, with the dragged row under the finger.
+ */
 @Composable
-private fun Inputs(inputs: List<Probed>, onRemove: (Int) -> Unit) {
+private fun Inputs(inputs: List<Probed>, onRemove: (Int) -> Unit, onMove: (Int, Int) -> Unit) {
+    var dragFrom by remember { mutableIntStateOf(-1) }
+    var dropAt by remember { mutableIntStateOf(-1) }
+    var dragBy by remember { mutableFloatStateOf(0f) }
+    // Each row's top and height in the list, for the slot under the dragged row's centre.
+    val rows = remember { HashMap<Probed, Pair<Float, Float>>() }
+    // The drag handlers outlive a move: they read the list and the callback as they are now.
+    val current by rememberUpdatedState(inputs)
+    val move by rememberUpdatedState(onMove)
+    fun dropTarget(): Int {
+        val list = current
+        val (top, h) = rows[list[dragFrom]] ?: return dropAt
+        val c = top + h / 2 + dragBy
+        val byTop = list.sortedBy { rows[it]?.first ?: 0f }
+        val over = byTop.indexOfFirst { p -> rows[p]?.let { (t, rh) -> c >= t && c < t + rh } == true }
+        return when {
+            over >= 0 -> list.indexOf(byTop[over])
+            c < 0 -> 0
+            else -> list.size - 1
+        }
+    }
     Text("Files", color = Color.White, modifier = Modifier.padding(top = 8.dp))
-    inputs.forEachIndexed { i, p ->
-        val f = p.input
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-            val thumb = remember(p) { p.thumb?.asImageBitmap() }
-            if (thumb != null) {
-                Image(thumb, contentDescription = null, modifier = Modifier.size(width = (40f * thumb.width / thumb.height).dp, height = 40.dp))
-            } else {
-                Spacer(Modifier.size(40.dp).background(Color(0xFF37474F)))
-            }
-            Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Text("${i + 1}. ${p.file.name}", color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val parts = if (f.kind == null) {
-                    listOf("not a video or GIF")
-                } else {
-                    listOfNotNull(
-                        "${f.width}×${f.height}", seconds(f.durationUs), "${Loss.fps(f.fps)} fps", f.codec.ifEmpty { null },
-                        String.format(Locale.US, "%.1f MB", f.bytes / 1e6), if (f.hasAudio) "sound" else null,
-                    )
+    val order = inputs.indices.toMutableList()
+    if (dragFrom in order.indices && dropAt in order.indices) order.add(dropAt, order.removeAt(dragFrom))
+    Column(Modifier.fillMaxWidth()) {
+        order.forEachIndexed { shown, i ->
+            val p = inputs[i]
+            val f = p.input
+            val dragged = i == dragFrom
+            key(p) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .onGloballyPositioned { if (dragFrom < 0) rows[p] = it.positionInParent().y to it.size.height.toFloat() }
+                        .zIndex(if (dragged) 1f else 0f)
+                        .graphicsLayer {
+                            if (dragged) {
+                                // The row is laid out in the drop slot; this keeps it under the finger.
+                                val (top, h) = rows[p] ?: (0f to 0f)
+                                val slotTop = order.take(shown).sumOf { (rows[inputs[it]]?.second ?: h).toDouble() }.toFloat() +
+                                    (rows[inputs[0]]?.first ?: 0f)
+                                translationY = top + dragBy - slotTop
+                                alpha = 0.85f
+                            }
+                        }
+                        .drawBehind { if (dragged) drawRect(Color(0x33FFCC80)) }
+                        .padding(vertical = 4.dp),
+                ) {
+                    val thumb = remember(p) { p.thumb?.asImageBitmap() }
+                    if (thumb != null) {
+                        Image(thumb, contentDescription = null, modifier = Modifier.size(width = (40f * thumb.width / thumb.height).dp, height = 40.dp))
+                    } else {
+                        Spacer(Modifier.size(40.dp).background(Color(0xFF37474F)))
+                    }
+                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                        Text("${shown + 1}. ${p.file.name}", color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val parts = if (f.kind == null) {
+                            listOf("not a video or GIF")
+                        } else {
+                            listOfNotNull(
+                                "${f.width}×${f.height}", seconds(f.durationUs), "${Loss.fps(f.fps)} fps", f.codec.ifEmpty { null },
+                                String.format(Locale.US, "%.1f MB", f.bytes / 1e6), if (f.hasAudio) "sound" else null,
+                            )
+                        }
+                        Text(parts.joinToString(" · "), color = faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (inputs.size > 1) {
+                        Icon(
+                            Icons.Rounded.DragIndicator, "Drag to move", tint = dim,
+                            modifier = Modifier.padding(horizontal = 8.dp).pointerInput(p) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        dragFrom = current.indexOf(p)
+                                        dropAt = dragFrom
+                                        dragBy = 0f
+                                    },
+                                    onDrag = { change, d ->
+                                        change.consume()
+                                        dragBy += d.y
+                                        dropAt = dropTarget()
+                                    },
+                                    onDragEnd = {
+                                        if (dragFrom >= 0 && dropAt >= 0 && dropAt != dragFrom) move(dragFrom, dropAt)
+                                        dragFrom = -1
+                                        dropAt = -1
+                                    },
+                                    onDragCancel = {
+                                        dragFrom = -1
+                                        dropAt = -1
+                                    },
+                                )
+                            },
+                        )
+                        IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Close, contentDescription = "Remove ${p.file.name}", tint = dim) }
+                    }
                 }
-                Text(parts.joinToString(" · "), color = faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (inputs.size > 1) {
-                IconButton(onClick = { onRemove(i) }) { Icon(Icons.Default.Close, contentDescription = "Remove ${p.file.name}", tint = dim) }
             }
         }
     }

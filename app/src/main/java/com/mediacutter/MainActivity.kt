@@ -251,12 +251,28 @@ class MainActivity : ComponentActivity() {
                     s.session, app.saves.running,
                     onStart = {
                         askForNotifications()
-                        // Opened by ACTION_EDIT: the combined file goes back to the caller.
-                        val returnTo = if (returnsResult) { f: File, uri: Uri? -> if (!isFinishing) returnResult(f, uri, last = true) } else null
+                        // Opened by another app: back to it once saved; for ACTION_EDIT with the combined file as the result.
+                        val returnTo = when {
+                            returnsResult -> { f: File, uri: Uri? ->
+                                if (!isFinishing) {
+                                    app.state.closeCombine()
+                                    returnResult(f, uri, last = true)
+                                }
+                            }
+                            fromOtherApp -> { f: File, _: Uri? ->
+                                if (!isFinishing) {
+                                    Toast.makeText(this@MainActivity, "Saved ${f.name}", Toast.LENGTH_SHORT).show()
+                                    app.state.closeCombine()
+                                    finish()
+                                }
+                            }
+                            else -> null
+                        }
                         app.state.startCombine(s.session, returnTo)
                     },
                     onOpen = { app.state.open(it.path) },
                     onRemove = { app.state.removeFromCombine(s.session, it) },
+                    onMove = { from, to -> app.state.moveInCombine(s.session, from, to) },
                     onClose = ::closeCombine,
                 )
             }

@@ -388,30 +388,44 @@ class AppState(private val app: MediaCutterApp) {
         }
     }
 
-    /** Removals run one after another, each on the list the one before left. */
-    private var removing: Job? = null
+    /** Removals and moves run one after another, each on the list the one before left. */
+    private var changing: Job? = null
 
     /** Takes file [i] out of *Combine* and works out the layouts again; its cache copy goes once no save reads it. */
     fun removeFromCombine(s: CombineSession, i: Int) {
         val gone = s.inputs.getOrNull(i) ?: return
-        val previous = removing
-        removing = app.appScope.launch {
-            previous?.join()
-            val before = s.inputs
-            val k = before.indexOfFirst { it === gone }
-            if (k < 0) return@launch
-            val left = before.filterIndexed { j, _ -> j != k }
-            val a = withContext(Dispatchers.IO) { Combine.analyse(left.map { it.input }, app.combines.rules()) }
-            if (left.isNotEmpty() && k == 0) s.dir = combineDir(left[0], s)
-            s.removed(k, left, a)
-            if (gone.file in s.copies) {
-                s.copies.remove(gone.file)
-                // Not in this job: a running save would hold up the next removal.
-                app.appScope.launch {
-                    app.saves.awaitUnused(listOf(gone.file))
-                    withContext(Dispatchers.IO) { Paths.deleteCopy(app, gone.file) }
+        changeCombine(s) { before ->
+            before.filter { it !== gone }.also {
+                if (gone.file in s.copies) {
+                    s.copies.remove(gone.file)
+                    // Not in the change job: a running save would hold up the next change.
+                    app.appScope.launch {
+                        app.saves.awaitUnused(listOf(gone.file))
+                        withContext(Dispatchers.IO) { Paths.deleteCopy(app, gone.file) }
+                    }
                 }
             }
+        }
+    }
+
+    /** Moves file [from] of *Combine* to place [to]; the order is the order in the row or in time. */
+    fun moveInCombine(s: CombineSession, from: Int, to: Int) {
+        val moved = s.inputs.getOrNull(from) ?: return
+        changeCombine(s) { before ->
+            val rest = before.filter { it !== moved }
+            if (rest.size == before.size) before else rest.toMutableList().apply { add(to.coerceIn(0, size), moved) }
+        }
+    }
+
+    /** Applies [change] to [s]'s files once the changes before it are done, then works out the layouts again. */
+    private fun changeCombine(s: CombineSession, change: (List<Probed>) -> List<Probed>) {
+        val previous = changing
+        changing = app.appScope.launch {
+            previous?.join()
+            val after = change(s.inputs)
+            val a = withContext(Dispatchers.IO) { Combine.analyse(after.map { it.input }, app.combines.rules()) }
+            if (after.isNotEmpty()) s.dir = combineDir(after[0], s)
+            s.changed(after, a)
         }
     }
 
