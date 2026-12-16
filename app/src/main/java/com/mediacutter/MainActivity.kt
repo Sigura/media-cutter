@@ -78,6 +78,7 @@ import com.mediacutter.ui.CrashActivity
 import com.mediacutter.ui.Desktop
 import com.mediacutter.ui.Screen
 import com.mediacutter.ui.SettingsScreen
+import com.mediacutter.ui.combine.AppendDialog
 import com.mediacutter.ui.combine.CombineScreen
 import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
@@ -388,6 +389,14 @@ class MainActivity : ComponentActivity() {
             }, onDismiss = { saving = false })
         }
         BackHandler { closeEditor() }
+        app.state.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
+            AppendDialog(
+                ch,
+                onAdd = { app.state.appendToCut(ch) },
+                onCombine = { app.state.appendCombined(ch, it) },
+                onDismiss = { app.state.dismissAppend(ch) },
+            )
+        }
         val desktop = remember { Desktop.isDesktop(ctx) }
         val tv = remember { Desktop.isTv(ctx) }
         val layoutInfo by remember { WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this) }.collectAsState(initial = null)

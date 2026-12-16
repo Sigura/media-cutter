@@ -18,7 +18,9 @@ import com.mediacutter.data.media.Probed
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
 import com.mediacutter.domain.Combine
+import com.mediacutter.domain.CombineAnalysis
 import com.mediacutter.domain.CombineKind
+import com.mediacutter.domain.Layout
 import com.mediacutter.ui.combine.CombineSession
 import com.mediacutter.ui.cut.CutEditor
 import kotlinx.coroutines.Dispatchers
@@ -177,14 +179,32 @@ class AppState(private val app: MediaCutterApp) {
     /** [append] for a file without a path: a cache copy, as in [openCopy]. */
     fun appendCopy(uri: Uri): Job? = startAppend(null, uri)
 
+    /**
+     * The file *Append file* picked, waiting in [appendChoice]: added to the cut ([addRefused] says
+     * why it can't be), or combined with the open file(s) through *Combine*.
+     */
+    class AppendChoice(
+        val editor: CutEditor,
+        val opened: Opened,
+        val copy: File?,
+        val probed: List<Probed>,
+        val analysis: CombineAnalysis,
+        val addRefused: String?,
+    )
+
+    /** Shown by the editor screen as a question; null when nothing is asked. */
+    var appendChoice by mutableStateOf<AppendChoice?>(null)
+        private set
+
     private fun startAppend(path: String?, copyOf: Uri?): Job? {
         val editor = (screen as? Screen.Editing)?.editor ?: return null
         return app.appScope.launch {
             var copy: File? = null
-            val o = try {
+            val (o, probed) = try {
                 withContext(Dispatchers.IO) {
                     val file = if (copyOf != null) Paths.copyToCache(app, copyOf, { false }, {}).also { copy = it } else File(path!!)
-                    Sources.open(file, app.meta, isCancelled = { false })
+                    val o = Sources.open(file, app.meta, isCancelled = { false })
+                    o to (editor.sources.map { it.file } + file).map { CombineProbe.probe(it, app.meta) { false } }
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "Can't copy $copyOf", e)
@@ -196,9 +216,12 @@ class AppState(private val app: MediaCutterApp) {
                 return@launch
             }
             val c = copy
+            if ((screen as? Screen.Editing)?.editor !== editor) {
+                dropCopy(c)
+                return@launch
+            }
             val first = editor.sources.first()
             val refused = when {
-                (screen as? Screen.Editing)?.editor !== editor -> ""
                 o is Opened.Unsupported -> o.message
                 o is Opened.Ok && (o.source is Source.Video) != editor.isVideo ->
                     "Only videos can be joined with videos, and animations with animations"
@@ -206,17 +229,54 @@ class AppState(private val app: MediaCutterApp) {
                     "An animation can only be joined with one of the same format"
                 else -> null
             }
-            if (refused != null) {
+            val analysis = Combine.analyse(probed.map { it.input })
+            if (refused != null && !analysis.sideBySide.possible && !analysis.oneAfter.possible) {
                 dropCopy(c)
-                if (refused.isNotEmpty()) app.messages.show(refused)
+                app.messages.show(refused)
                 return@launch
             }
-            if (o is Opened.Ok) {
-                if (c != null) copies.add(c)
-                editor.append(o.source, o.table)
-                appended?.invoke()
-            }
+            appendChoice = AppendChoice(editor, o, c, probed, analysis, refused)
         }
+    }
+
+    /** *Add to this cut*: the file joins the cut, as before *Combine* existed. */
+    fun appendToCut(ch: AppendChoice) {
+        appendChoice = null
+        val o = ch.opened
+        if ((screen as? Screen.Editing)?.editor !== ch.editor || o !is Opened.Ok || ch.addRefused != null) {
+            dropCopy(ch.copy)
+            return
+        }
+        ch.copy?.let { copies.add(it) }
+        ch.editor.append(o.source, o.table)
+        appended?.invoke()
+    }
+
+    /** The open file(s) and the new one go to *Combine* with [layout]; the cut stays as a draft. */
+    fun appendCombined(ch: AppendChoice, layout: Layout) {
+        appendChoice = null
+        if ((screen as? Screen.Editing)?.editor !== ch.editor) {
+            dropCopy(ch.copy)
+            return
+        }
+        // The editor's cache copies are now read by Combine: closing the editor must not delete them.
+        val moved = copies.filter { c -> ch.probed.any { it.file == c } } + listOfNotNull(ch.copy)
+        copies.removeAll(moved)
+        closeEditor()
+        val s = CombineSession(ch.probed.size)
+        s.copies.addAll(moved)
+        screen = Screen.Combining(s)
+        app.appScope.launch {
+            s.hevcSupported = withContext(Dispatchers.IO) { app.combines.hevcSupported() }
+            s.dir = combineDir(ch.probed[0], s)
+            s.ready(ch.probed, ch.analysis)
+            s.choose(layout)
+        }
+    }
+
+    fun dismissAppend(ch: AppendChoice) {
+        appendChoice = null
+        dropCopy(ch.copy)
     }
 
     /** Set by the editor screen: the preview adds the new file. */
@@ -224,6 +284,7 @@ class AppState(private val app: MediaCutterApp) {
 
     fun closeEditor(keepDraft: Boolean = true) {
         val e = (screen as? Screen.Editing)?.editor ?: return
+        appendChoice?.let { dismissAppend(it) }
         val saved = if (keepDraft) e.saveDraftNow() else null
         e.close()
         screen = Screen.Home
@@ -277,11 +338,14 @@ class AppState(private val app: MediaCutterApp) {
                 s.failed = "The other app no longer lets file ${s.reading + 1} be read. Share the files again."
                 return@launch
             }
-            val first = probed[0]
-            s.dir = if (first.file in s.copies) Paths.publicDir(first.input.kind != CombineKind.GIF) else first.file.absoluteFile.parentFile ?: File("/")
+            s.dir = combineDir(probed[0], s)
             s.ready(probed, Combine.analyse(probed.map { it.input }))
         }
     }
+
+    /** Next to the first file, or in the shared folder when it is a cache copy. */
+    private fun combineDir(first: Probed, s: CombineSession): File =
+        if (first.file in s.copies) Paths.publicDir(first.input.kind != CombineKind.GIF) else first.file.absoluteFile.parentFile ?: File("/")
 
     /** Writes [s]'s chosen plan; the result opens in the editor when *Combine* still shows it. */
     fun startCombine(s: CombineSession) {

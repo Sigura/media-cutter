@@ -26,6 +26,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -66,6 +67,7 @@ import com.mediacutter.domain.CombineKind
 import com.mediacutter.domain.CombinePlan
 import com.mediacutter.domain.Layout
 import com.mediacutter.domain.Loss
+import com.mediacutter.ui.AppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -313,5 +315,40 @@ private fun Inputs(inputs: List<Probed>) {
                 Text(parts.joinToString(" · "), color = faint, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+/**
+ * *Append file*: how the picked file joins the open one(s). Every way is listed; one that can't be
+ * done is greyed out with its first reason.
+ */
+@Composable
+fun AppendDialog(ch: AppState.AppendChoice, onAdd: () -> Unit, onCombine: (Layout) -> Unit, onDismiss: () -> Unit) {
+    val a = ch.analysis
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Append ${ch.probed.last().file.name}") },
+        text = {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                AppendOption("Add to this cut", "Its frames join the timeline after the open file, to cut and save together", ch.addRefused, onAdd)
+                for (l in Layout.entries) {
+                    val o = a.option(l)
+                    val what = o.best?.let { summary(it) + if (it.losses.isEmpty()) ", nothing lost" else ", ${it.losses.size} loss" + if (it.losses.size == 1) "" else "es" }
+                    AppendOption("${title(l)} (Combine)", what.orEmpty(), o.blockers.firstOrNull()) { onCombine(l) }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun AppendOption(title: String, detail: String, refused: String?, onClick: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().clickable(enabled = refused == null, role = Role.Button, onClick = onClick).padding(vertical = 8.dp),
+    ) {
+        Text(title, color = if (refused == null) Color.White else faint, fontSize = 15.sp)
+        Text(refused ?: detail, color = if (refused == null) dim else faint, fontSize = 12.sp)
     }
 }

@@ -16,7 +16,7 @@
 | *Edit* from another app returns the saved file to it | ◐ not checked with Google Photos, Samsung Gallery or Files |
 | File type from the extension, or from the first 200 bytes when the extension is missing or wrong | ✅ |
 | Cuts in progress listed on the home screen; reopening a file continues its cut (draft keyed by path, size and modification time, so a changed file starts over); long press removes one, with *Undo* | ✅ |
-| *Append file*: a second file of the same kind joins the cut (videos with videos, animations with animations) | ✅ |
+| *Append file*: asks how the file joins: added to the cut (same kind only: videos with videos, animations with animations), or *Combine* side by side or one after another; a way that can't be done is greyed out with the reason | ◐ question not checked on a device |
 
 ### Editing
 
