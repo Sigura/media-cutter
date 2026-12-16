@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -77,8 +78,10 @@ import kotlin.math.roundToInt
 /** *Combine*: several files shared at once, being probed, then the scenario and plan the user picks. */
 @Stable
 class CombineSession(val count: Int) {
-    /** The file being read, from 0. */
+    /** The file being read, from 0, how far (0..1), and whether it is being copied first. */
     var reading by mutableIntStateOf(0)
+    var readingProgress by mutableFloatStateOf(0f)
+    var copying by mutableStateOf(false)
     var failed by mutableStateOf<String?>(null)
     var inputs by mutableStateOf<List<Probed>>(emptyList())
         private set
@@ -92,7 +95,16 @@ class CombineSession(val count: Int) {
     /** Side by side: the input whose sound is kept, null for none. */
     var audioFrom by mutableStateOf<Int?>(null)
     var hevc by mutableStateOf(false)
+        private set
     var hevcSupported = false
+
+    /** Remembers the choice for the next time. */
+    var onHevc: (Boolean) -> Unit = {}
+
+    fun chooseHevc(on: Boolean) {
+        hevc = on
+        onHevc(on)
+    }
     var dir = File("/")
 
     /** Cache copies of files without a path; deleted when the screen closes and no save reads them. */
@@ -113,7 +125,7 @@ class CombineSession(val count: Int) {
     val plan: CombinePlan? get() = layout?.let { analysis?.option(it)?.plans?.getOrNull(planIndex) }
     val video: Boolean get() = inputs.firstOrNull()?.input?.kind == CombineKind.VIDEO
 
-    fun target(p: CombinePlan): File = File(dir, Combine.outputName(inputs.map { it.hash }, p.layout, if (video) "mp4" else "gif"))
+    fun target(p: CombinePlan): File = File(dir, Combine.outputName(inputs.flatMap { it.hashes }, p, if (video) "mp4" else "gif"))
 
     fun job(): CombineJob? {
         val p = plan ?: return null
@@ -146,8 +158,8 @@ fun CombineScreen(s: CombineSession, running: List<SaveTask>, onStart: () -> Uni
                 OutlinedButton(onClick = onClose) { Text("Close") }
             }
             a == null -> {
-                Text("Reading file ${s.reading + 1} of ${s.count}…", color = Color.White)
-                LinearProgressIndicator(progress = { s.reading / s.count.toFloat() }, modifier = Modifier.fillMaxWidth())
+                Text("${if (s.copying) "Copying" else "Reading"} file ${s.reading + 1} of ${s.count}…", color = Color.White)
+                LinearProgressIndicator(progress = { (s.reading + s.readingProgress) / s.count }, modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = onClose) { Text("Stop") }
             }
             a.choice is CombineChoice.Impossible -> {
@@ -242,7 +254,7 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
     }
     if (s.video && s.hevcSupported) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Switch(checked = s.hevc, onCheckedChange = { s.hevc = it })
+            Switch(checked = s.hevc, onCheckedChange = s::chooseHevc)
             Text("HEVC (smaller file, not every player has it)", color = Color.White, modifier = Modifier.padding(start = 8.dp))
         }
     }

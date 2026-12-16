@@ -46,6 +46,8 @@ data class CombineRules(
     /** The largest frame a video encoder is asked for. */
     val maxVideoWidth: Int = 4096,
     val maxVideoHeight: Int = 2304,
+    /** The device's encoder can write a video of this size; a plan it can't is made smaller. */
+    val videoSizeOk: (Int, Int) -> Boolean = { _, _ -> true },
 )
 
 /** What a plan gives up, in the words the choice screen shows. [input] counts from 0. */
@@ -74,7 +76,7 @@ sealed interface Loss {
     }
 
     data class Fps(val input: Int, val from: Double, val to: Double) : Loss {
-        override val text get() = "file ${input + 1}: fps ${fps(from)}→${fps(to)}"
+        override val text get() = "file ${input + 1}: fps ${fps(from)}→${fps(to)}, frames dropped"
     }
 
     companion object {
@@ -95,7 +97,7 @@ data class LossTerms(
     val cut: Double = 0.0,
     /** Mean speed change (0.03 = 3 % faster or slower). */
     val speed: Double = 0.0,
-    /** Mean frame-rate change of the inputs converted without a speed change. */
+    /** Mean share of frames dropped to bring faster inputs down to the output's frame rate. */
     val fps: Double = 0.0,
 )
 
@@ -118,8 +120,8 @@ data class Placement(val input: Int, val x: Int, val y: Int, val width: Int, val
 /**
  * One way to combine the inputs. Side by side: every input plays at [fps] (input i at
  * [speeds]`[i]` of its speed) and the row ends after [frames] frames. One after another: the
- * inputs follow in order, each in its [placements] rect of the frame, converted to [fps] (null
- * for GIFs, which keep their delays).
+ * inputs follow in order, each in its [placements] rect of the frame; faster inputs drop frames
+ * down to [fps], slower ones keep their own rate (null for GIFs, which keep their delays).
  */
 data class CombinePlan(
     val layout: Layout,
@@ -233,6 +235,12 @@ object Combine {
 
     private fun even(v: Double): Int = maxOf(2, (v / 2).roundToInt() * 2)
 
+    /** The smallest side a plan is shrunk to for the encoder. */
+    private const val MIN_SIDE = 16
+
+    /** 10 % smaller, rounded down to even, so it always gets smaller. */
+    private fun shrink(v: Int): Int = (v * 9 / 10) / 2 * 2
+
     /** Frame rates a GIF can show exactly: 100 / centiseconds. */
     private fun gifFps(fps: Double): Double = 100.0 / maxOf(2, (100 / fps).roundToInt())
 
@@ -248,13 +256,22 @@ object Combine {
         val n = inputs.minOf { it.frames }
         val totalS = inputs.sumOf { it.durationUs } / 1e6
         val plans = ArrayList<CombinePlan>()
-        for (h in heights) for (f in rates) {
-            val losses = ArrayList<Loss>()
+        fun row(h: Int): List<Placement> {
             var x = 0
-            val placements = inputs.mapIndexed { i, input ->
+            return inputs.mapIndexed { i, input ->
                 val w = if (video) even(input.aspect * h) else (input.aspect * h).roundToInt()
                 Placement(i, x, 0, w, h).also { x += w }
             }
+        }
+        for (h0 in heights) for (f in rates) {
+            val losses = ArrayList<Loss>()
+            var h = h0
+            var placements = row(h)
+            while (video && h > MIN_SIDE && !rules.videoSizeOk(placements.sumOf { it.width }, h)) {
+                h = shrink(h)
+                placements = row(h)
+            }
+            val x = placements.sumOf { it.width }
             val scales = scaleLosses(inputs, placements, losses)
             val speeds = inputs.map { f / it.fps }
             var cutS = 0.0
@@ -273,7 +290,7 @@ object Combine {
             val label = "Height $h, ${Loss.fps(f)} fps"
             plans.add(CombinePlan(Layout.SIDE_BY_SIDE, label, x, h, placements, f, (n * 1e6 / f).toLong(), speeds, n, losses.sorted(), terms))
         }
-        return plans.sortedBy { it.score }
+        return plans.distinctBy { Triple(it.width, it.height, it.fps) }.sortedBy { it.score }
     }
 
     /** Downscale and upscale losses of [placements] and their terms; padding is left at 0. */
@@ -330,6 +347,10 @@ object Combine {
             if (video) {
                 fw = fw / 2 * 2
                 fh = fh / 2 * 2
+                while (fw > MIN_SIDE && fh > MIN_SIDE && !rules.videoSizeOk(fw, fh)) {
+                    fw = shrink(fw)
+                    fh = shrink(fh)
+                }
             }
             var anyUp = false
             val losses = ArrayList<Loss>()
@@ -358,11 +379,12 @@ object Combine {
             if (upscale && !anyUp) continue
             val scales = scaleLosses(inputs, placements, losses, timeShare)
             var fpsTerm = 0.0
+            // Media3 can drop frames but not add them: a slower input keeps its rate (the file's rate then varies).
             if (f != null) inputs.forEachIndexed { i, input ->
-                val change = abs(f / input.fps - 1)
-                if (change > NEGLIGIBLE) {
+                val dropped = 1 - f / input.fps
+                if (dropped > NEGLIGIBLE) {
                     losses.add(Loss.Fps(i, input.fps, f))
-                    fpsTerm += timeShare[i] * change
+                    fpsTerm += timeShare[i] * dropped
                 }
             }
             val label = name + (if (upscale) ", small upscale" else "") + (f?.let { ", ${Loss.fps(it)} fps" } ?: "")
@@ -373,7 +395,7 @@ object Combine {
                 ),
             )
         }
-        return plans.sortedBy { it.score }
+        return plans.distinctBy { Triple(it.width, it.height, it.fps) to it.placements }.sortedBy { it.score }
     }
 
     private fun List<Loss>.sorted(): List<Loss> = sortedWith(compareBy({ inputOf(it) ?: -1 }, { it.javaClass.simpleName }))
@@ -418,12 +440,12 @@ object Combine {
 
     /**
      * The output's name for inputs with these hashes, in order: the MD5 hex of them, so the same
-     * files give the same name, and `row` or `seq` for the layout.
+     * files give the same name, then `row` or `seq` for the layout and the plan's size.
      */
-    fun outputName(hashes: List<Long>, layout: Layout, ext: String): String {
+    fun outputName(hashes: List<Long>, plan: CombinePlan, ext: String): String {
         val md = MessageDigest.getInstance("MD5")
         for (h in hashes) for (k in 7 downTo 0) md.update((h ushr (k * 8)).toByte())
         val hex = md.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
-        return "$hex.${if (layout == Layout.SIDE_BY_SIDE) "row" else "seq"}.$ext"
+        return "$hex.${if (plan.layout == Layout.SIDE_BY_SIDE) "row" else "seq"}.${plan.width}x${plan.height}.$ext"
     }
 }

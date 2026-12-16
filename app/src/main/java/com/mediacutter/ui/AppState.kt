@@ -196,15 +196,22 @@ class AppState(private val app: MediaCutterApp) {
     var appendChoice by mutableStateOf<AppendChoice?>(null)
         private set
 
+    /** The name of the file *Append file* is reading before it asks how to join it; null otherwise. */
+    var appendReading by mutableStateOf<String?>(null)
+        private set
+
     private fun startAppend(path: String?, copyOf: Uri?): Job? {
         val editor = (screen as? Screen.Editing)?.editor ?: return null
         return app.appScope.launch {
             var copy: File? = null
-            val (o, probed) = try {
+            appendReading = path?.let { File(it).name } ?: "…"
+            val (o, probed, analysis) = try {
                 withContext(Dispatchers.IO) {
                     val file = if (copyOf != null) Paths.copyToCache(app, copyOf, { false }, {}).also { copy = it } else File(path!!)
+                    app.appScope.launch { appendReading = file.name }
                     val o = Sources.open(file, app.meta, isCancelled = { false })
-                    o to (editor.sources.map { it.file } + file).map { CombineProbe.probe(it, app.meta) { false } }
+                    val probed = (editor.sources.map { it.file } + file).map { CombineProbe.probe(it, app.meta, { false }) }
+                    Triple(o, probed, Combine.analyse(probed.map { it.input }, app.combines.rules()))
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "Can't copy $copyOf", e)
@@ -214,6 +221,8 @@ class AppState(private val app: MediaCutterApp) {
                 Log.w(TAG, "Can't copy $copyOf", e)
                 app.messages.show("The other app no longer lets this file be read")
                 return@launch
+            } finally {
+                appendReading = null
             }
             val c = copy
             if ((screen as? Screen.Editing)?.editor !== editor) {
@@ -229,7 +238,6 @@ class AppState(private val app: MediaCutterApp) {
                     "An animation can only be joined with one of the same format"
                 else -> null
             }
-            val analysis = Combine.analyse(probed.map { it.input })
             if (refused != null && !analysis.sideBySide.possible && !analysis.oneAfter.possible) {
                 dropCopy(c)
                 app.messages.show(refused)
@@ -268,6 +276,7 @@ class AppState(private val app: MediaCutterApp) {
         screen = Screen.Combining(s)
         app.appScope.launch {
             s.hevcSupported = withContext(Dispatchers.IO) { app.combines.hevcSupported() }
+            rememberHevc(s)
             s.dir = combineDir(ch.probed[0], s)
             s.ready(ch.probed, ch.analysis)
             s.choose(layout)
@@ -316,17 +325,29 @@ class AppState(private val app: MediaCutterApp) {
             val cancelled = { job?.isActive != true }
             val probed = ArrayList<Probed>()
             try {
+                val report = { p: Float ->
+                    app.appScope.launch { s.readingProgress = p }
+                    Unit
+                }
                 for ((k, u) in uris.withIndex()) {
                     s.reading = k
+                    s.readingProgress = 0f
                     probed.add(
                         withContext(Dispatchers.IO) {
                             val path = Paths.fromUri(app, u)
-                            val file = if (path != null) File(path) else Paths.copyToCache(app, u, cancelled) {}.also { s.copies.add(it) }
-                            CombineProbe.probe(file, app.meta, cancelled)
+                            val file = if (path != null) {
+                                File(path)
+                            } else {
+                                app.appScope.launch { s.copying = true }
+                                Paths.copyToCache(app, u, cancelled, report).also { s.copies.add(it) }
+                            }
+                            app.appScope.launch { s.copying = false }
+                            CombineProbe.probe(file, app.meta, cancelled, report)
                         },
                     )
                 }
                 s.hevcSupported = withContext(Dispatchers.IO) { app.combines.hevcSupported() }
+                rememberHevc(s)
             } catch (e: InterruptedException) {
                 return@launch
             } catch (e: IOException) {
@@ -339,7 +360,7 @@ class AppState(private val app: MediaCutterApp) {
                 return@launch
             }
             s.dir = combineDir(probed[0], s)
-            s.ready(probed, Combine.analyse(probed.map { it.input }))
+            s.ready(probed, withContext(Dispatchers.IO) { Combine.analyse(probed.map { it.input }, app.combines.rules()) })
         }
     }
 
@@ -347,12 +368,23 @@ class AppState(private val app: MediaCutterApp) {
     private fun combineDir(first: Probed, s: CombineSession): File =
         if (first.file in s.copies) Paths.publicDir(first.input.kind != CombineKind.GIF) else first.file.absoluteFile.parentFile ?: File("/")
 
-    /** Writes [s]'s chosen plan; the result opens in the editor when *Combine* still shows it. */
-    fun startCombine(s: CombineSession) {
+    private fun rememberHevc(s: CombineSession) {
+        s.chooseHevc(app.settings.value.value.hevc)
+        s.onHevc = { on -> app.settings.update { it.copy(hevc = on) } }
+    }
+
+    /**
+     * Writes [s]'s chosen plan. The result goes to [returnTo] when another app asked for it (*Edit*),
+     * else it opens in the editor when *Combine* still shows it.
+     */
+    fun startCombine(s: CombineSession, returnTo: ((File, Uri?) -> Unit)? = null) {
         val job = s.job() ?: return
-        app.combines.start(job) { f ->
+        app.combines.start(job) { f, uri ->
             app.messages.show(UiMessage("Saved ${f.name}", long = true))
-            if ((screen as? Screen.Combining)?.session === s) open(f.path)
+            when {
+                returnTo != null -> returnTo(f, uri)
+                (screen as? Screen.Combining)?.session === s -> open(f.path)
+            }
         }
     }
 

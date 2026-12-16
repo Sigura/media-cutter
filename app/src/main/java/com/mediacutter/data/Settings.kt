@@ -24,6 +24,8 @@ data class CutSettings(
     /** *Dataset clips*: frames per window at 24 fps, and windows kept per file (0 = all). */
     val clipFrames: Int = DatasetClips.FRAMES,
     val clipsPerFile: Int = DatasetClips.PER_FILE,
+    /** *Combine* writes HEVC instead of H.264 (when the device has an encoder). */
+    val hevc: Boolean = false,
 )
 
 /** The editor's few settings, in SharedPreferences; read once at start (small, so on the main thread is fine). */
@@ -39,6 +41,7 @@ class Settings(context: Context) {
             quality = Quality.entries.firstOrNull { it.name == prefs.getString("quality", null) } ?: Quality.SAME,
             clipFrames = prefs.getInt("clipFrames", DatasetClips.FRAMES),
             clipsPerFile = prefs.getInt("clipsPerFile", DatasetClips.PER_FILE),
+            hevc = prefs.getBoolean("hevc", false),
         ),
     )
     val value: StateFlow<CutSettings> = _value.asStateFlow()
@@ -55,6 +58,7 @@ class Settings(context: Context) {
             .putString("quality", s.quality.name)
             .putInt("clipFrames", s.clipFrames)
             .putInt("clipsPerFile", s.clipsPerFile)
+            .putBoolean("hevc", s.hevc)
             .apply()
     }
 }

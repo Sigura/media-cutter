@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
             }.orEmpty().ifEmpty { clip }
             else -> emptyList()
         }
-        returnsResult = intent?.action == Intent.ACTION_EDIT && uris.size == 1
+        returnsResult = intent?.action == Intent.ACTION_EDIT && uris.isNotEmpty()
         savedUris.clear()
         when {
             uris.size > 1 -> app.state.combine(uris)
@@ -251,7 +251,9 @@ class MainActivity : ComponentActivity() {
                     s.session, app.saves.running,
                     onStart = {
                         askForNotifications()
-                        app.state.startCombine(s.session)
+                        // Opened by ACTION_EDIT: the combined file goes back to the caller.
+                        val returnTo = if (returnsResult) { f: File, uri: Uri? -> if (!isFinishing) returnResult(f, uri, last = true) } else null
+                        app.state.startCombine(s.session, returnTo)
                     },
                     onOpen = { app.state.open(it.path) },
                     onClose = ::closeCombine,
@@ -263,6 +265,10 @@ class MainActivity : ComponentActivity() {
                 SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.state.settingsOpen = false }
             }
             Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 72.dp)) {
+                app.state.appendReading?.let { name ->
+                    Text("Reading $name…", color = Color.White, modifier = Modifier.padding(horizontal = 16.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                }
                 SnackbarHost(snackbar)
                 SaveProgress(app.saves.running)
             }

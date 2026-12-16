@@ -49,6 +49,7 @@ import com.mediacutter.data.media.Probed
 import com.mediacutter.domain.Combine
 import com.mediacutter.domain.CombineKind
 import com.mediacutter.domain.CombinePlan
+import com.mediacutter.domain.CombineRules
 import com.mediacutter.domain.Layout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -84,8 +85,18 @@ data class CombineJob(
 class Combines(private val context: Context, private val scope: CoroutineScope, private val messages: Messages, private val saves: Saves) {
     fun hevcSupported(): Boolean = EncoderUtil.getSupportedEncoders(MimeTypes.VIDEO_H265).isNotEmpty()
 
-    /** [onSaved] gets the finished file; the message saying so is the caller's. */
-    fun start(job: CombineJob, onSaved: (File) -> Unit) {
+    /** Some encoder of [mime] on this device can write a [w]×[h] video. Blocking (reads the codec list once). */
+    fun sizeSupported(mime: String, w: Int, h: Int): Boolean {
+        val encoders = EncoderUtil.getSupportedEncoders(mime)
+        // No encoder listed: nothing to check against, and Transformer's own fallback decides.
+        return encoders.isEmpty() || encoders.any { EncoderUtil.isSizeSupported(it, mime, w, h) }
+    }
+
+    /** The rules with this device's H.264 size limits. Plans made with them must be made off the main thread. */
+    fun rules(): CombineRules = CombineRules(videoSizeOk = { w, h -> sizeSupported(MimeTypes.VIDEO_H264, w, h) })
+
+    /** [onSaved] gets the finished file and its MediaStore URI; the message saying so is the caller's. */
+    fun start(job: CombineJob, onSaved: (File, Uri?) -> Unit) {
         saves.launchReading(job.inputs.map { it.file }) {
             withContext(Dispatchers.IO) { job.target.parentFile?.mkdirs() }
             if (job.inputs[0].input.kind == CombineKind.GIF) runGif(job, onSaved) else runVideo(job, onSaved)
@@ -98,7 +109,7 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
         data object Cancelled : Outcome
     }
 
-    private suspend fun runVideo(job: CombineJob, onSaved: (File) -> Unit) {
+    private suspend fun runVideo(job: CombineJob, onSaved: (File, Uri?) -> Unit) {
         val target = job.target
         val part = File(target.path + ".part")
         saves.withPart(part) {
@@ -112,8 +123,10 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
             saves.running.add(task)
             try {
                 val settings = VideoEncoderSettings.Builder().setBitrate(Combine.videoBitrate(job.inputs.map { it.input }, job.plan)).build()
+                // Plans are sized for H.264; HEVC encoders sometimes stop at a smaller frame.
+                val hevc = job.hevc && withContext(Dispatchers.IO) { sizeSupported(MimeTypes.VIDEO_H265, job.plan.width, job.plan.height) }
                 val t = Transformer.Builder(context)
-                    .setVideoMimeType(if (job.hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+                    .setVideoMimeType(if (hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
                     .setEncoderFactory(DefaultEncoderFactory.Builder(context).setRequestedVideoEncoderSettings(settings).build())
                     // Media3's own MP4 muxer writes the moov box at the front (faststart).
                     .setMuxerFactory(InAppMp4Muxer.Factory())
@@ -235,7 +248,7 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
         }
     }
 
-    private suspend fun runGif(job: CombineJob, onSaved: (File) -> Unit) {
+    private suspend fun runGif(job: CombineJob, onSaved: (File, Uri?) -> Unit) {
         val target = job.target
         val part = File(target.path + ".part")
         saves.withPart(part) {
@@ -312,13 +325,12 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
     }
 
     /** Moves the finished [part] into place (over an earlier result of the same files), scans it and hands it on. */
-    private suspend fun finish(part: File, target: File, onSaved: (File) -> Unit) {
+    private suspend fun finish(part: File, target: File, onSaved: (File, Uri?) -> Unit) {
         if (!withContext(Dispatchers.IO) { part.renameTo(target) }) {
             withContext(Dispatchers.IO) { part.delete() }
             messages.show(UiMessage("Couldn't write ${target.name}", long = true))
             return
         }
-        Paths.scan(context, target.path)
-        onSaved(target)
+        onSaved(target, Paths.scan(context, target.path)[0])
     }
 }

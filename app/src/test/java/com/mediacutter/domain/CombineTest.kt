@@ -165,13 +165,44 @@ class CombineTest {
     }
 
     @Test
-    fun oneAfterAnotherConvertsFpsWithoutTrimming() {
+    fun oneAfterAnotherDropsFramesOnlyFromFasterFilesAndNeverTrims() {
+        val fast = video(1080, 1920, frames = 6000, seconds = 100.0)
+        val plans = Combine.oneAfterPlans(listOf(portrait, fast, portrait), CombineRules())
+        // 60 fps keeps every frame; 30 fps (the most common) drops half of file 2's.
+        assertEquals(60.0, plans[0].fps!!, 1e-9)
+        assertEquals(emptyList<Loss>(), plans[0].losses)
+        assertEquals(120_000_000L, plans[0].durationUs)
+        assertEquals(30.0, plans[1].fps!!, 1e-9)
+        assertEquals("file 2: fps 60→30, frames dropped", plans[1].losses.single().text)
+        assertFalse(plans.any { p -> p.losses.any { it is Loss.Trim || it is Loss.Speed } })
+    }
+
+    @Test
+    fun aSlowerFileKeepsItsRateWithoutALoss() {
+        // Media3 can't add frames: 29.97 fps stays 29.97 in a 30 fps sequence.
         val plans = Combine.oneAfterPlans(listOf(portrait, video(1080, 1920, frames = 2997, seconds = 100.0), portrait), CombineRules())
-        val best = plans[0]
-        assertEquals(30.0, best.fps!!, 1e-9)
-        assertEquals(120_000_000L, best.durationUs)
-        assertEquals("file 2: fps 29.97→30", best.losses.single().text)
-        assertFalse(best.losses.any { it is Loss.Trim || it is Loss.Speed })
+        assertEquals(30.0, plans[0].fps!!, 1e-9)
+        assertEquals(emptyList<Loss>(), plans[0].losses)
+    }
+
+    @Test
+    fun plansShrinkToWhatTheEncoderCanWrite() {
+        val rules = CombineRules(videoSizeOk = { w, h -> w <= 1920 && h <= 1920 })
+        val row = Combine.sideBySidePlans(listOf(portrait, portrait, portrait), rules)[0]
+        assertTrue(row.width <= 1920)
+        assertTrue(row.losses.any { it is Loss.Downscale })
+        val seq = Combine.oneAfterPlans(listOf(video(1920, 1080), video(1080, 1920)), rules)[0]
+        assertEquals(1920, seq.width)
+        assertEquals(1920, seq.height)
+        val small = Combine.oneAfterPlans(listOf(video(1920, 1080), video(1080, 1920)), CombineRules(videoSizeOk = { w, h -> w * h <= 1920 * 1080 }))[0]
+        assertTrue(small.width * small.height <= 1920 * 1080)
+    }
+
+    @Test
+    fun anEncoderThatTakesNothingStillEnds() {
+        val none = CombineRules(videoSizeOk = { _, _ -> false })
+        assertTrue(Combine.sideBySidePlans(listOf(portrait, portrait, portrait), none).all { it.height <= 16 })
+        assertTrue(Combine.oneAfterPlans(listOf(video(1920, 1080), video(1080, 1920)), none).all { it.width <= 16 || it.height <= 16 })
     }
 
     @Test
@@ -220,9 +251,10 @@ class CombineTest {
         val falling = ByteArray(n * n) { ((n - 1 - it % n) * 4).toByte() }
         assertEquals(0L, Combine.dHash(rising))
         assertEquals(-1L, Combine.dHash(falling))
-        val name = Combine.outputName(listOf(1L, 2L), Layout.SIDE_BY_SIDE, "mp4")
-        assertTrue(name.matches(Regex("[0-9a-f]{32}\\.row\\.mp4")))
-        assertEquals(name, Combine.outputName(listOf(1L, 2L), Layout.SIDE_BY_SIDE, "mp4"))
-        assertNotEquals(name.substringBefore('.'), Combine.outputName(listOf(2L, 1L), Layout.SIDE_BY_SIDE, "mp4").substringBefore('.'))
+        val plans = Combine.analyse(listOf(portrait, portrait, portrait)).sideBySide.plans
+        val name = Combine.outputName(listOf(1L, 2L), plans[0], "mp4")
+        assertTrue(name, name.matches(Regex("[0-9a-f]{32}\\.row\\.3240x1920\\.mp4")))
+        assertEquals(name, Combine.outputName(listOf(1L, 2L), plans[0], "mp4"))
+        assertNotEquals(name.substringBefore('.'), Combine.outputName(listOf(2L, 1L), plans[0], "mp4").substringBefore('.'))
     }
 }
