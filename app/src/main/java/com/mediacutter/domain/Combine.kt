@@ -48,6 +48,8 @@ data class CombineRules(
     val maxVideoHeight: Int = 2304,
     /** The device's encoder can write a video of this size; a plan it can't is made smaller. */
     val videoSizeOk: (Int, Int) -> Boolean = { _, _ -> true },
+    /** Side by side: the height the user asked for; null for the smallest input's (and a small upscale). */
+    val rowHeight: Int? = null,
 )
 
 /** What a plan gives up, in the words the choice screen shows. [input] counts from 0. */
@@ -136,6 +138,8 @@ data class CombinePlan(
     val frames: Int?,
     val losses: List<Loss>,
     val terms: LossTerms,
+    /** Why the frame is smaller than asked for (the size cap or the encoder). */
+    val notes: List<String> = emptyList(),
 ) {
     val score: Double get() = LossWeights.score(terms)
 }
@@ -279,14 +283,13 @@ object Combine {
     /** Frame rates a GIF can show exactly: 100 / centiseconds. */
     private fun gifFps(fps: Double): Double = 100.0 / maxOf(2, (100 / fps).roundToInt())
 
-    /** Side by side: a common height (the smallest, or a slightly larger one by a small upscale) times a common frame rate (each input's). */
+    /** Side by side: a common height (the asked one, else the smallest or a slightly larger one by a small upscale) times a common frame rate (each input's). */
     fun sideBySidePlans(inputs: List<CombineInput>, rules: CombineRules): List<CombinePlan> {
         val video = inputs[0].kind == CombineKind.VIDEO
         val minH = inputs.minOf { it.height }
         val row = inputs.sumOf { it.aspect }
-        val heights = (listOf(minH) + inputs.map { it.height }.filter { it <= minH * rules.maxUpscale + EPS }).distinct().map { h ->
-            if (!video) h else minOf(h.toDouble(), rules.maxVideoHeight.toDouble(), rules.maxVideoWidth / row).let { (it / 2).toInt() * 2 }
-        }.distinct()
+        val heights = rules.rowHeight?.let { listOf(it) }
+            ?: (listOf(minH) + inputs.map { it.height }.filter { it <= minH * rules.maxUpscale + EPS }).distinct()
         val rates = inputs.map { if (video) it.fps else gifFps(it.fps) }.distinctBy { (it * 1000).roundToInt() }
         val n = inputs.minOf { it.frames }
         val totalS = inputs.sumOf { it.durationUs } / 1e6
@@ -298,14 +301,18 @@ object Combine {
                 Placement(i, x, 0, w, h).also { x += w }
             }
         }
-        for (h0 in heights) for (f in rates) {
+        for (asked in heights) for (f in rates) {
             val losses = ArrayList<Loss>()
-            var h = h0
+            val notes = ArrayList<String>()
+            var h = if (!video) asked else minOf(asked.toDouble(), rules.maxVideoHeight.toDouble(), rules.maxVideoWidth / row).let { (it / 2).toInt() * 2 }
+            if (h < asked - 1) notes.add("${row(asked).sumOf { it.width }}×$asked is over the ${rules.maxVideoWidth}×${rules.maxVideoHeight} limit")
             var placements = row(h)
+            val capped = h
             while (video && h > MIN_SIDE && !rules.videoSizeOk(placements.sumOf { it.width }, h)) {
                 h = shrink(h)
                 placements = row(h)
             }
+            if (h < capped) notes.add("this phone's encoder can't write ${row(capped).sumOf { it.width }}×$capped; made ${placements.sumOf { it.width }}×$h")
             val x = placements.sumOf { it.width }
             val scales = scaleLosses(inputs, placements, losses)
             val speeds = inputs.map { f / it.fps }
@@ -323,7 +330,7 @@ object Combine {
                 speed = speeds.map { abs(it - 1) }.filter { it > NEGLIGIBLE }.sum() / inputs.size,
             )
             val label = "Height $h, ${Loss.fps(f)} fps"
-            plans.add(CombinePlan(Layout.SIDE_BY_SIDE, label, x, h, placements, f, (n * 1e6 / f).toLong(), speeds, n, losses.sorted(), terms))
+            plans.add(CombinePlan(Layout.SIDE_BY_SIDE, label, x, h, placements, f, (n * 1e6 / f).toLong(), speeds, n, losses.sorted(), terms, notes))
         }
         return plans.distinctBy { Triple(it.width, it.height, it.fps) }.sortedBy { it.score }
     }

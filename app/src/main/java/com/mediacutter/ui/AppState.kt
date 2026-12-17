@@ -419,13 +419,19 @@ class AppState(private val app: MediaCutterApp) {
         }
     }
 
+    /** Side by side at height [h] (null: the smallest file's); the layouts are worked out again. */
+    fun setCombineHeight(s: CombineSession, h: Int?) {
+        s.rowHeight = h
+        changeCombine(s) { it }
+    }
+
     /** Applies [change] to [s]'s files once the changes before it are done, then works out the layouts again. */
     private fun changeCombine(s: CombineSession, change: (List<Probed>) -> List<Probed>) {
         val previous = changing
         changing = app.appScope.launch {
             previous?.join()
             val after = change(s.inputs)
-            val a = withContext(Dispatchers.IO) { Combine.analyse(after.map { it.input }, app.combines.rules()) }
+            val a = withContext(Dispatchers.IO) { Combine.analyse(after.map { it.input }, app.combines.rules().copy(rowHeight = s.rowHeight)) }
             if (after.isNotEmpty()) s.dir = combineDir(after[0], s)
             s.changed(after, a)
         }

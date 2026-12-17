@@ -91,6 +91,16 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
+import android.content.Context
+import android.os.Build
+import android.view.WindowManager
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 
 /** *Combine*: several files shared at once, being probed, then the scenario and plan the user picks. */
 @Stable
@@ -111,6 +121,9 @@ class CombineSession(val count: Int) {
 
     /** Side by side: the input whose sound is kept, null for none. */
     var audioFrom by mutableStateOf<Int?>(null)
+
+    /** Side by side: the height asked for; null for the smallest file's. */
+    var rowHeight by mutableStateOf<Int?>(null)
     var hevc by mutableStateOf(false)
         private set
     var hevcSupported = false
@@ -188,6 +201,7 @@ fun CombineScreen(
     onOpen: (File) -> Unit,
     onRemove: (Int) -> Unit,
     onMove: (Int, Int) -> Unit,
+    onHeight: (Int?) -> Unit,
     onClose: () -> Unit,
 ) {
     val a = s.analysis
@@ -229,7 +243,7 @@ fun CombineScreen(
                     c.reasons.forEach { Text("• $it", color = warn) }
                     Text("Remove a file that doesn't belong with ✕ below.", color = dim)
                 } else if (s.layout != null) {
-                    Details(s, running, onStart, onOpen)
+                    Details(s, running, onStart, onOpen, onHeight)
                 }
             }
         }
@@ -271,6 +285,48 @@ private fun LayoutChoice(o: CombineOption, selected: Boolean, modifier: Modifier
     }
 }
 
+private const val MIN_HEIGHT = 16
+private const val MAX_HEIGHT = 4096
+
+/** The display's height in pixels in the current orientation. */
+private fun screenHeight(context: Context): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.height()
+    } else {
+        context.resources.displayMetrics.heightPixels
+    }
+
+/** Side by side: the row's height, typed in or set to the smallest file's or the screen's. */
+@Composable
+private fun HeightChoice(s: CombineSession, onHeight: (Int?) -> Unit) {
+    val smallest = s.inputs.minOf { it.input.height }
+    val context = LocalContext.current
+    val screen = remember(context) { screenHeight(context) }
+    val current = s.rowHeight ?: smallest
+    var text by remember(current) { mutableStateOf(current.toString()) }
+    val typed = text.toIntOrNull()?.takeIf { it in MIN_HEIGHT..MAX_HEIGHT }
+    // The smallest file's height is the default, which also tries a small upscale.
+    fun apply(h: Int) = onHeight(h.takeIf { it != smallest })
+    Text("Height", color = Color.White, modifier = Modifier.padding(top = 8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            value = text,
+            onValueChange = { v -> text = v.filter { it.isDigit() }.take(4) },
+            modifier = Modifier.width(96.dp),
+            singleLine = true,
+            isError = typed == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { typed?.let(::apply) }),
+        )
+        TextButton(onClick = { typed?.let(::apply) }, enabled = typed != null && typed != current) { Text("Apply") }
+    }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = s.rowHeight == null, onClick = { onHeight(null) }, label = { Text("Smallest file $smallest") })
+        FilterChip(selected = s.rowHeight == screen, onClick = { apply(screen) }, label = { Text("Screen $screen") })
+    }
+    if (typed == null) Text("$MIN_HEIGHT to $MAX_HEIGHT", color = warn, fontSize = 12.sp)
+}
+
 @Composable
 private fun Losses(p: CombinePlan) {
     if (p.losses.isEmpty()) Text("Nothing lost", color = dim, fontSize = 13.sp)
@@ -278,7 +334,7 @@ private fun Losses(p: CombinePlan) {
 }
 
 @Composable
-private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> Unit, onOpen: (File) -> Unit) {
+private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> Unit, onOpen: (File) -> Unit, onHeight: (Int?) -> Unit) {
     val option = s.analysis!!.option(s.layout!!)
     val p = s.plan ?: return
     val target = s.target(p)
@@ -288,7 +344,9 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
     LayoutPreview(s.inputs, p, Modifier.heightIn(max = 220.dp))
     Text(summary(p) + " · " + scoreText(p), color = dim)
     option.warnings.forEach { Text("• $it", color = warn, fontSize = 13.sp) }
+    p.notes.forEach { Text("• $it", color = warn, fontSize = 13.sp) }
     Losses(p)
+    if (p.layout == Layout.SIDE_BY_SIDE) HeightChoice(s, onHeight)
     if (option.plans.size > 1) {
         Text("Plans, least loss first", color = Color.White, modifier = Modifier.padding(top = 8.dp))
         Column(Modifier.selectableGroup()) {

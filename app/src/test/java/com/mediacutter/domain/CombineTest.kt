@@ -213,6 +213,29 @@ class CombineTest {
     }
 
     @Test
+    fun aShrinkForTheEncoderIsExplained() {
+        // Two 1080×1920 videos make 2160×1920; this encoder takes 1944×1728, one 10 % step down.
+        val rules = CombineRules(videoSizeOk = { w, h -> w * h <= 1944 * 1728 })
+        val row = Combine.sideBySidePlans(listOf(portrait, portrait), rules)[0]
+        assertEquals(1728, row.height)
+        assertEquals(listOf("this phone's encoder can't write 2160×1920; made 1944×1728"), row.notes)
+        assertEquals(emptyList<String>(), Combine.sideBySidePlans(listOf(portrait, portrait), CombineRules())[0].notes)
+    }
+
+    @Test
+    fun rowHeightAskedFor() {
+        val down = Combine.sideBySidePlans(listOf(portrait, portrait), CombineRules(rowHeight = 1080))
+        assertEquals(setOf(1080), down.map { it.height }.toSet())
+        assertEquals(1216, down[0].width)
+        assertTrue(down[0].losses.contains(Loss.Downscale(0, 1080 / 1920.0)))
+        // Above the 2304 high cap: made 2304 high and said so.
+        val up = Combine.sideBySidePlans(listOf(portrait, portrait), CombineRules(rowHeight = 3000))[0]
+        assertEquals(2304, up.height)
+        assertEquals(listOf("3376×3000 is over the 4096×2304 limit"), up.notes)
+        assertTrue(up.losses.any { it is Loss.Upscale })
+    }
+
+    @Test
     fun anEncoderThatTakesNothingStillEnds() {
         val none = CombineRules(videoSizeOk = { _, _ -> false })
         assertTrue(Combine.sideBySidePlans(listOf(portrait, portrait, portrait), none).all { it.height <= 16 })

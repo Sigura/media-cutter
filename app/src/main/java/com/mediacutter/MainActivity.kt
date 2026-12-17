@@ -273,6 +273,7 @@ class MainActivity : ComponentActivity() {
                     onOpen = { app.state.open(it.path) },
                     onRemove = { app.state.removeFromCombine(s.session, it) },
                     onMove = { from, to -> app.state.moveInCombine(s.session, from, to) },
+                    onHeight = { app.state.setCombineHeight(s.session, it) },
                     onClose = ::closeCombine,
                 )
             }
