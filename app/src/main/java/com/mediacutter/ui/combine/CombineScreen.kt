@@ -18,10 +18,12 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -218,7 +220,7 @@ fun CombineScreen(
                 }
             }
             else -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (l in Layout.entries) LayoutChoice(a.option(l), selected = s.layout == l, Modifier.weight(1f)) { s.choose(l) }
                 }
                 val c = a.choice
@@ -245,13 +247,14 @@ private fun seconds(us: Long) = String.format(Locale.US, "%.1f s", us / 1e6)
 
 private fun scoreText(p: CombinePlan) = "quality loss ${(p.score * 100).roundToInt()}"
 
-/** One layout to pick: its best plan in short, or why it can't be done (greyed out). */
+/** One layout to pick: its best plan in short and the first rule it breaks, or why it can't be done (greyed out). */
 @Composable
 private fun LayoutChoice(o: CombineOption, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val best = o.best
     val possible = o.possible && best != null
     Column(
         modifier
+            .fillMaxHeight()
             .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else faint, RoundedCornerShape(8.dp))
             .selectable(selected = selected, enabled = possible, role = Role.RadioButton, onClick = onClick)
             .padding(10.dp),
@@ -261,6 +264,7 @@ private fun LayoutChoice(o: CombineOption, selected: Boolean, modifier: Modifier
         if (possible) {
             Text(summary(best!!), color = dim, fontSize = 12.sp)
             Text(if (best.losses.isEmpty()) "nothing lost" else scoreText(best), color = if (best.losses.isEmpty()) dim else warn, fontSize = 12.sp)
+            o.warnings.firstOrNull()?.let { Text(it, color = faint, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         } else {
             Text(o.blockers.firstOrNull().orEmpty(), color = faint, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
@@ -283,6 +287,7 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
     val busy = running.any { it.name == target.name }
     LayoutPreview(s.inputs, p, Modifier.heightIn(max = 220.dp))
     Text(summary(p) + " · " + scoreText(p), color = dim)
+    option.warnings.forEach { Text("• $it", color = warn, fontSize = 13.sp) }
     Losses(p)
     if (option.plans.size > 1) {
         Text("Plans, least loss first", color = Color.White, modifier = Modifier.padding(top = 8.dp))
@@ -488,7 +493,7 @@ fun AppendDialog(ch: AppState.AppendChoice, onAdd: () -> Unit, onCombine: (Layou
                 for (l in Layout.entries) {
                     val o = a.option(l)
                     val what = o.best?.let { summary(it) + if (it.losses.isEmpty()) ", nothing lost" else ", ${it.losses.size} loss" + if (it.losses.size == 1) "" else "es" }
-                    AppendOption("${title(l)} (Combine)", what.orEmpty(), o.blockers.firstOrNull()) { onCombine(l) }
+                    AppendOption("${title(l)} (Combine)", listOfNotNull(what, o.warnings.firstOrNull()).joinToString("\n"), o.blockers.firstOrNull()) { onCombine(l) }
                 }
             }
         },

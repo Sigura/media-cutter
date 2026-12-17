@@ -15,7 +15,7 @@ class CombineTest {
 
     private val portrait = video(1080, 1920)
 
-    private fun sideBlockers(vararg inputs: CombineInput) = Combine.sideBySideBlockers(inputs.toList(), CombineRules())
+    private fun sideWarnings(vararg inputs: CombineInput) = Combine.sideBySideWarnings(inputs.toList(), CombineRules())
 
     @Test
     fun threeEqualPortraitVideosAskWhichLayout() {
@@ -50,10 +50,12 @@ class CombineTest {
     }
 
     @Test
-    fun aLandscapeInputSkipsTheQuestionAndGoesOneAfterAnother() {
+    fun aLandscapeInputWarnsOnSideBySideAndSuggestsOneAfterAnother() {
         val a = Combine.analyse(listOf(portrait, video(1920, 1080), portrait))
-        assertTrue(a.sideBySide.blockers.any { it.startsWith("file 2 is not portrait") })
-        assertEquals(CombineChoice.Direct(Layout.ONE_AFTER_ANOTHER), a.choice)
+        assertTrue(a.sideBySide.warnings.any { it.startsWith("file 2 is not portrait") })
+        assertTrue(a.sideBySide.possible)
+        assertEquals(CombineChoice.Compare, a.choice)
+        assertEquals(Layout.ONE_AFTER_ANOTHER, a.suggested)
         // Its restriction is padding, not a blocker.
         assertTrue(a.oneAfter.possible)
         assertTrue(a.oneAfter.best!!.losses.any { it is Loss.Padding })
@@ -62,51 +64,51 @@ class CombineTest {
     @Test
     fun portraitLimitIsExclusive() {
         // 0.85 wide per 1 high is not portrait; 2 × 0.85 = 1.7 is within 8 % of 16:9.
-        assertTrue(sideBlockers(video(850, 1000), video(850, 1000)).any { it.startsWith("file 1 is not portrait") })
-        assertEquals(emptyList<String>(), sideBlockers(video(848, 1000), video(848, 1000)))
+        assertTrue(sideWarnings(video(850, 1000), video(850, 1000)).any { it.startsWith("file 1 is not portrait") })
+        assertEquals(emptyList<String>(), sideWarnings(video(848, 1000), video(848, 1000)))
     }
 
     @Test
     fun rowAspectMustBeWithin8PercentOf16To9() {
         // Two 9:16 videos make a 1.125:1 row.
-        assertTrue(sideBlockers(portrait, portrait).any { it.startsWith("the row would be 1.13:1") })
+        assertTrue(sideWarnings(portrait, portrait).any { it.startsWith("the row would be 1.13:1") })
         // Four 0.45 inputs: 1.8:1 is 1.25 % off; four 0.5 inputs: 2:1 is 12.5 % off.
-        assertEquals(emptyList<String>(), sideBlockers(video(864, 1920), video(864, 1920), video(864, 1920), video(864, 1920)))
-        assertTrue(sideBlockers(video(960, 1920), video(960, 1920), video(960, 1920), video(960, 1920)).any { it.startsWith("the row would be 2.00:1") })
+        assertEquals(emptyList<String>(), sideWarnings(video(864, 1920), video(864, 1920), video(864, 1920), video(864, 1920)))
+        assertTrue(sideWarnings(video(960, 1920), video(960, 1920), video(960, 1920), video(960, 1920)).any { it.startsWith("the row would be 2.00:1") })
     }
 
     @Test
     fun atMostFourSideBySide() {
         val five = List(5) { video(640, 1920) }
-        assertTrue(sideBlockers(*five.toTypedArray()).contains("at most 4 files fit in a row, 5 given"))
+        assertTrue(sideWarnings(*five.toTypedArray()).contains("at most 4 files fit in a row, 5 given"))
     }
 
     @Test
     fun durationToleranceLimit() {
         // Same 30 fps; 10.5 s is 5 % longer than 10 s, 10.6 s is 6 %.
-        assertEquals(emptyList<String>(), sideBlockers(portrait, portrait, video(1080, 1920, 315, 10.5)))
-        assertTrue(sideBlockers(portrait, portrait, video(1080, 1920, 318, 10.6)).contains("durations differ by 6 %, at most 5 %"))
+        assertEquals(emptyList<String>(), sideWarnings(portrait, portrait, video(1080, 1920, 315, 10.5)))
+        assertTrue(sideWarnings(portrait, portrait, video(1080, 1920, 318, 10.6)).contains("durations differ by 6 %, at most 5 %"))
     }
 
     @Test
     fun fpsToleranceLimit() {
         // Same 10 s; 31.5 fps is 5 % faster than 30, 31.6 fps 5.3 %.
-        assertEquals(emptyList<String>(), sideBlockers(portrait, portrait, video(1080, 1920, 315)))
-        assertTrue(sideBlockers(portrait, portrait, video(1080, 1920, 316)).contains("frame rates differ by 5 %, at most 5 %"))
+        assertEquals(emptyList<String>(), sideWarnings(portrait, portrait, video(1080, 1920, 315)))
+        assertTrue(sideWarnings(portrait, portrait, video(1080, 1920, 316)).contains("frame rates differ by 5 %, at most 5 %"))
     }
 
     @Test
     fun gifHeightToleranceLimitButVideosMayDiffer() {
-        assertEquals(emptyList<String>(), sideBlockers(gif(270, 480), gif(270, 480), gif(270, 504)))
-        assertTrue(sideBlockers(gif(270, 480), gif(270, 480), gif(270, 505)).contains("GIF heights differ by 5 %, at most 5 %"))
+        assertEquals(emptyList<String>(), sideWarnings(gif(270, 480), gif(270, 480), gif(270, 504)))
+        assertTrue(sideWarnings(gif(270, 480), gif(270, 480), gif(270, 505)).contains("GIF heights differ by 5 %, at most 5 %"))
         // Videos are resized: 1080p next to 1920p is fine.
-        assertEquals(emptyList<String>(), sideBlockers(portrait, portrait, video(608, 1080)))
+        assertEquals(emptyList<String>(), sideWarnings(portrait, portrait, video(608, 1080)))
     }
 
     @Test
     fun atLeastTwoFrames() {
         val still = gif(270, 480, frames = 1, seconds = 0.1)
-        assertTrue(sideBlockers(still, still, still).contains("file 1 has 1 frame, at least 2 are needed"))
+        assertTrue(sideWarnings(still, still, still).contains("file 1 has 1 frame, at least 2 are needed"))
     }
 
     @Test

@@ -140,12 +140,20 @@ data class CombinePlan(
     val score: Double get() = LossWeights.score(terms)
 }
 
-/** One scenario: why it can't be done, or its plans with the least lossy first. */
-data class CombineOption(val layout: Layout, val blockers: List<String>, val plans: List<CombinePlan>) {
+/**
+ * One scenario: why it can't be done, or its plans with the least lossy first. [warnings] are the
+ * [CombineRules] the files break; they are shown, but the scenario stays possible.
+ */
+data class CombineOption(
+    val layout: Layout,
+    val blockers: List<String>,
+    val plans: List<CombinePlan>,
+    val warnings: List<String> = emptyList(),
+) {
     val possible: Boolean get() = blockers.isEmpty() && plans.isNotEmpty()
     val best: CombinePlan? get() = plans.firstOrNull()
-    /** Possible and the best plan loses nothing. */
-    val clean: Boolean get() = possible && best!!.losses.isEmpty()
+    /** Possible, breaks no rule and the best plan loses nothing. */
+    val clean: Boolean get() = possible && warnings.isEmpty() && best!!.losses.isEmpty()
 }
 
 /** What the screen does with the files. */
@@ -167,13 +175,19 @@ data class CombineAnalysis(val inputs: List<CombineInput>, val sideBySide: Combi
 
     /**
      * The layout preselected on the screen: the only possible one; side by side when both lose
-     * nothing (the files were made to fit a row); else the one whose best plan loses less.
+     * nothing (the files were made to fit a row); else the one that breaks no rule, then the one
+     * whose best plan loses less.
      */
     val suggested: Layout?
         get() = when (val c = choice) {
             is CombineChoice.Direct -> c.layout
             CombineChoice.Ask -> Layout.SIDE_BY_SIDE
-            CombineChoice.Compare -> if (sideBySide.best!!.score <= oneAfter.best!!.score) Layout.SIDE_BY_SIDE else Layout.ONE_AFTER_ANOTHER
+            CombineChoice.Compare -> when {
+                sideBySide.warnings.isEmpty() != oneAfter.warnings.isEmpty() ->
+                    if (sideBySide.warnings.isEmpty()) Layout.SIDE_BY_SIDE else Layout.ONE_AFTER_ANOTHER
+                sideBySide.best!!.score <= oneAfter.best!!.score -> Layout.SIDE_BY_SIDE
+                else -> Layout.ONE_AFTER_ANOTHER
+            }
             is CombineChoice.Impossible -> null
         }
 }
@@ -184,8 +198,8 @@ object Combine {
     private const val EPS = 1e-9
 
     fun analyse(inputs: List<CombineInput>, rules: CombineRules = CombineRules()): CombineAnalysis {
-        val side = CombineOption(Layout.SIDE_BY_SIDE, sideBySideBlockers(inputs, rules), emptyList())
-            .let { if (it.blockers.isEmpty()) it.copy(plans = sideBySidePlans(inputs, rules)) else it }
+        val side = CombineOption(Layout.SIDE_BY_SIDE, sideBySideBlockers(inputs), emptyList())
+            .let { if (it.blockers.isEmpty()) it.copy(plans = sideBySidePlans(inputs, rules), warnings = sideBySideWarnings(inputs, rules)) else it }
         val after = CombineOption(Layout.ONE_AFTER_ANOTHER, oneAfterBlockers(inputs), emptyList())
             .let { if (it.blockers.isEmpty()) it.copy(plans = oneAfterPlans(inputs, rules)) else it }
         val choice = when {
@@ -218,10 +232,12 @@ object Combine {
 
     fun oneAfterBlockers(inputs: List<CombineInput>): List<String> = kindBlockers(inputs)
 
-    fun sideBySideBlockers(inputs: List<CombineInput>, rules: CombineRules): List<String> {
-        val out = ArrayList(kindBlockers(inputs))
+    fun sideBySideBlockers(inputs: List<CombineInput>): List<String> = kindBlockers(inputs)
+
+    /** The [rules] a row of valid [inputs] breaks. */
+    fun sideBySideWarnings(inputs: List<CombineInput>, rules: CombineRules): List<String> {
+        val out = ArrayList<String>()
         if (inputs.size > rules.maxSideBySide) out.add("at most ${rules.maxSideBySide} files fit in a row, ${inputs.size} given")
-        if (out.isNotEmpty()) return out
         inputs.forEachIndexed { i, f ->
             if (f.aspect >= rules.portraitMaxAspect || f.aspect >= rules.rowAspect) {
                 out.add("file ${i + 1} is not portrait (${f.width}×${f.height}, ${fmt(f.aspect)} wide per 1 high; needs under ${fmt(rules.portraitMaxAspect)})")
