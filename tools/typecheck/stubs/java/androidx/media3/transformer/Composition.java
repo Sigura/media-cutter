@@ -15,6 +15,7 @@ public final class Composition {
     public Builder setTransmuxAudio(boolean transmuxAudio) { return this; }
     public Builder setTransmuxVideo(boolean transmuxVideo) { return this; }
     public Builder setHdrMode(int hdrMode) { return this; }
+    public Builder setVideoCompositorSettings(androidx.media3.common.VideoCompositorSettings videoCompositorSettings) { return this; }
     public Composition build() { return null; }
   }
 }

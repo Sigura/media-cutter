@@ -139,7 +139,7 @@ class Saves(
      * Runs [block] in the application scope; [files] count as in use from now until it ends. The
      * foreground service keeps the process alive meanwhile.
      */
-    private fun launchReading(files: List<File>, block: suspend () -> Unit) {
+    internal fun launchReading(files: List<File>, block: suspend () -> Unit) {
         SaveService.start(context)
         for (f in files) inUse[f] = (inUse[f] ?: 0) + 1
         scope.launch {
@@ -192,7 +192,7 @@ class Saves(
     }
 
     /** Runs [block] with [part] recorded as being written, so a kill leaves no stray `.part`. */
-    private suspend fun <T> withPart(part: File, block: suspend () -> T): T {
+    internal suspend fun <T> withPart(part: File, block: suspend () -> T): T {
         withContext(Dispatchers.IO) { track(part, true) }
         try {
             return block()
@@ -232,7 +232,7 @@ class Saves(
     }
 
     /** Why a save failed; a folder that can't be written to is the usual reason (SD cards, other apps' folders). */
-    private suspend fun failText(target: File, why: String): String =
+    internal suspend fun failText(target: File, why: String): String =
         if (withContext(Dispatchers.IO) { target.parentFile?.canWrite() == false }) {
             "Couldn't save ${target.name}: ${target.parent} can't be written to"
         } else {

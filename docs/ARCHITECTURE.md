@@ -8,7 +8,7 @@ Package `com.mediacutter`, one activity, Jetpack Compose, Media3 1.7.1. No DI fr
 
 | Package | What it holds |
 | --- | --- |
-| `domain/` | Pure Kotlin with unit tests: `Cut`, `FrameTable`, `Scenes`, `TimelineLayout`, `Snap`, `Ruler`, `ExportPlan`, `SaveNames`, `AnimPlan`, `Seams`, `DatasetClips`, `EditHistory`, `Grey` |
+| `domain/` | Pure Kotlin with unit tests: `Combine` (rules, plans and loss score of *Combine*), `Cut`, `FrameTable`, `Scenes`, `TimelineLayout`, `Snap`, `Ruler`, `ExportPlan`, `SaveNames`, `AnimPlan`, `Seams`, `DatasetClips`, `EditHistory`, `Grey` |
 | `data/media/` | `Sources` (opening a file), `VideoFrames` (frame table and analysis of a video), `AnimDecoder` (`Anim`, `AnimCanvases`, `PlatformWebpEncoder`), `Thumbs` (filmstrip thumbnails) |
 | `data/anim/` | Animated containers in pure Kotlin: `GifCodec`, `GifIndex`, `WebpAnim`, `ApngAnim` (readers) and `GifWriter`, `WebpWriter`, `ApngWriter` |
 | `data/save/` | `Saves`: video saves through Media3 Transformer, animated saves through the writers; `SaveService` (foreground service while saves run) |

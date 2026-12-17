@@ -78,6 +78,8 @@ import com.mediacutter.ui.CrashActivity
 import com.mediacutter.ui.Desktop
 import com.mediacutter.ui.Screen
 import com.mediacutter.ui.SettingsScreen
+import com.mediacutter.ui.combine.AppendDialog
+import com.mediacutter.ui.combine.CombineScreen
 import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
 import com.mediacutter.ui.cut.CutScreen
@@ -135,10 +137,11 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). Several shared files: the first is opened, the rest appended. */
+    /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). Several files at once go to *Combine*, in their order. */
     private fun handle(intent: Intent?) {
+        val clip = intent?.clipData?.let { c -> (0 until c.itemCount).mapNotNull { c.getItemAt(it).uri } }.orEmpty()
         val uris: List<Uri> = when (intent?.action) {
-            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> listOfNotNull(intent.data)
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> if (clip.size > 1) clip else listOfNotNull(intent.data)
             Intent.ACTION_SEND -> listOfNotNull(
                 if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -152,13 +155,15 @@ class MainActivity : ComponentActivity() {
             } else {
                 @Suppress("DEPRECATION")
                 intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-            }.orEmpty()
+            }.orEmpty().ifEmpty { clip }
             else -> emptyList()
         }
         returnsResult = intent?.action == Intent.ACTION_EDIT && uris.isNotEmpty()
         savedUris.clear()
-        if (uris.isEmpty()) return
-        openUri(uris[0], append = false, then = uris.drop(1), fromOtherApp = true)
+        when {
+            uris.size > 1 -> app.state.combine(uris)
+            uris.size == 1 -> openUri(uris[0], append = false, fromOtherApp = true)
+        }
     }
 
     /** Started by another app with a file: leaving the editor goes back to that app, not to the home screen. */
@@ -167,6 +172,11 @@ class MainActivity : ComponentActivity() {
 
     private fun closeEditor() {
         app.state.closeEditor()
+        if (fromOtherApp) finish()
+    }
+
+    private fun closeCombine() {
+        app.state.closeCombine()
         if (fromOtherApp) finish()
     }
 
@@ -198,26 +208,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Opens [uri], or appends it with [append]; [then] are appended in order once it is open. */
-    fun openUri(uri: Uri, append: Boolean, then: List<Uri> = emptyList(), fromOtherApp: Boolean = false) {
+    /** Opens [uri], or appends it with [append]. */
+    fun openUri(uri: Uri, append: Boolean, fromOtherApp: Boolean = false) {
         app.appScope.launch {
             val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
-            val afterOpen = if (then.isEmpty()) null else ({ appendAll(then) })
             val onFail = if (fromOtherApp) ::refuse else null
             when {
                 path == null && append -> app.state.appendCopy(uri)
-                path == null -> app.state.openCopy(uri, afterOpen, onFail)
+                path == null -> app.state.openCopy(uri, onFail = onFail)
                 append -> app.state.append(path)
-                else -> app.state.open(path, afterOpen, onFail)
-            }
-        }
-    }
-
-    private fun appendAll(uris: List<Uri>) {
-        app.appScope.launch {
-            for (u in uris) {
-                val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, u) }
-                (if (path == null) app.state.appendCopy(u) else app.state.append(path))?.join()
+                else -> app.state.open(path, onFail = onFail)
             }
         }
     }
@@ -247,6 +247,35 @@ class MainActivity : ComponentActivity() {
                 Screen.Home -> Home(onOpen = { pick.launch(mime) })
                 is Screen.Opening -> Opening(s)
                 is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
+                is Screen.Combining -> CombineScreen(
+                    s.session, app.saves.running,
+                    onStart = {
+                        askForNotifications()
+                        // Opened by another app: back to it once saved; for ACTION_EDIT with the combined file as the result.
+                        val returnTo = when {
+                            returnsResult -> { f: File, uri: Uri? ->
+                                if (!isFinishing) {
+                                    app.state.closeCombine()
+                                    returnResult(f, uri, last = true)
+                                }
+                            }
+                            fromOtherApp -> { f: File, _: Uri? ->
+                                if (!isFinishing) {
+                                    Toast.makeText(this@MainActivity, "Saved ${f.name}", Toast.LENGTH_SHORT).show()
+                                    app.state.closeCombine()
+                                    finish()
+                                }
+                            }
+                            else -> null
+                        }
+                        app.state.startCombine(s.session, returnTo)
+                    },
+                    onOpen = { app.state.open(it.path) },
+                    onRemove = { app.state.removeFromCombine(s.session, it) },
+                    onMove = { from, to -> app.state.moveInCombine(s.session, from, to) },
+                    onHeight = { app.state.setCombineHeight(s.session, it) },
+                    onClose = ::closeCombine,
+                )
             }
             if (app.state.settingsOpen) {
                 val editor = (app.state.screen as? Screen.Editing)?.editor
@@ -254,6 +283,10 @@ class MainActivity : ComponentActivity() {
                 SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.state.settingsOpen = false }
             }
             Column(Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(bottom = 72.dp)) {
+                app.state.appendReading?.let { name ->
+                    Text("Reading $name…", color = Color.White, modifier = Modifier.padding(horizontal = 16.dp))
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+                }
                 SnackbarHost(snackbar)
                 SaveProgress(app.saves.running)
             }
@@ -380,6 +413,14 @@ class MainActivity : ComponentActivity() {
             }, onDismiss = { saving = false })
         }
         BackHandler { closeEditor() }
+        app.state.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
+            AppendDialog(
+                ch,
+                onAdd = { app.state.appendToCut(ch) },
+                onCombine = { app.state.appendCombined(ch, it) },
+                onDismiss = { app.state.dismissAppend(ch) },
+            )
+        }
         val desktop = remember { Desktop.isDesktop(ctx) }
         val tv = remember { Desktop.isTv(ctx) }
         val layoutInfo by remember { WindowInfoTracker.getOrCreate(this).windowLayoutInfo(this) }.collectAsState(initial = null)
@@ -410,15 +451,20 @@ class MainActivity : ComponentActivity() {
         val files = if (eachBlock) r.cut.segments.count { !it.removed } else 1
         var saved = 0
         val forCaller = returnsResult
+        val backToCaller = fromOtherApp
         val onSaved = { file: File, uri: Uri?, replaced: Boolean ->
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.
             if (replaced && open) app.state.closeEditor(keepDraft = false)
             if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.refreshDrafts(after = editor.dropDraft())
-            if (forCaller && !isFinishing) {
+            if ((forCaller || backToCaller) && !isFinishing) {
                 val last = ++saved == files
                 if (last && (app.state.screen as? Screen.Editing)?.editor === editor) app.state.closeEditor(keepDraft = false)
-                returnResult(file, uri, last)
+                if (forCaller) returnResult(file, uri, last)
+                else if (last) {
+                    Toast.makeText(this, "Saved ${file.name}", Toast.LENGTH_SHORT).show()
+                    finish()
+                }
             }
         }
         app.saves.save(r, editor.isVideo, eachBlock, onSaved)
