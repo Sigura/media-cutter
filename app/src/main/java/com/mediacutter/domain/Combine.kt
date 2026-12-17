@@ -246,7 +246,11 @@ object Combine {
         }
         val row = inputs.sumOf { it.aspect }
         if (abs(row / rules.rowAspect - 1) > rules.rowAspectTolerance + EPS) {
-            out.add("the row would be ${fmt(row)}:1, more than ${Loss.pct(rules.rowAspectTolerance)} from ${fmt(rules.rowAspect)}:1 (16:9)")
+            val off = row / rules.rowAspect - 1
+            out.add(
+                "the row would be ${ratio(row * 9)}:9 (16:${ratio(16 / row)}), ${Loss.pct(abs(off))} " +
+                    "${if (off < 0) "narrower" else "wider"} than 16:9; at most ${Loss.pct(rules.rowAspectTolerance)} is allowed",
+            )
         }
         val d = spread(inputs.map { it.durationUs.toDouble() })
         if (d > rules.durationTolerance + EPS) out.add("durations differ by ${Loss.pct(d)}, at most ${Loss.pct(rules.durationTolerance)}")
@@ -260,6 +264,9 @@ object Combine {
     }
 
     private fun fmt(v: Double) = String.format(Locale.US, "%.2f", v)
+
+    /** One side of a 16:x or x:9 ratio: one decimal, none when whole. */
+    private fun ratio(v: Double) = String.format(Locale.US, "%.1f", v).removeSuffix(".0")
 
     private fun even(v: Double): Int = maxOf(2, (v / 2).roundToInt() * 2)
 

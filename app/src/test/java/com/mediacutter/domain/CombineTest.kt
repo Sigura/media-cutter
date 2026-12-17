@@ -70,11 +70,11 @@ class CombineTest {
 
     @Test
     fun rowAspectMustBeWithin8PercentOf16To9() {
-        // Two 9:16 videos make a 1.125:1 row.
-        assertTrue(sideWarnings(portrait, portrait).any { it.startsWith("the row would be 1.13:1") })
+        // Two 9:16 videos make a 1.125:1 row (10.1:9).
+        assertTrue(sideWarnings(portrait, portrait).contains("the row would be 10.1:9 (16:14.2), 37 % narrower than 16:9; at most 8 % is allowed"))
         // Four 0.45 inputs: 1.8:1 is 1.25 % off; four 0.5 inputs: 2:1 is 12.5 % off.
         assertEquals(emptyList<String>(), sideWarnings(video(864, 1920), video(864, 1920), video(864, 1920), video(864, 1920)))
-        assertTrue(sideWarnings(video(960, 1920), video(960, 1920), video(960, 1920), video(960, 1920)).any { it.startsWith("the row would be 2.00:1") })
+        assertTrue(sideWarnings(video(960, 1920), video(960, 1920), video(960, 1920), video(960, 1920)).any { it.startsWith("the row would be 18:9 (16:8), ") && it.contains("wider than 16:9") })
     }
 
     @Test
