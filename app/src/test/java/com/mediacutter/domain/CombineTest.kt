@@ -214,12 +214,21 @@ class CombineTest {
 
     @Test
     fun aShrinkForTheEncoderIsExplained() {
-        // Two 1080×1920 videos make 2160×1920; this encoder takes 1944×1728, one 10 % step down.
+        // Two 1080×1920 videos make 2160×1920; this encoder takes at most 1944×1728 pixels.
         val rules = CombineRules(videoSizeOk = { w, h -> w * h <= 1944 * 1728 })
         val row = Combine.sideBySidePlans(listOf(portrait, portrait), rules)[0]
         assertEquals(1728, row.height)
         assertEquals(listOf("this phone's encoder can't write 2160×1920; made 1944×1728"), row.notes)
         assertEquals(emptyList<String>(), Combine.sideBySidePlans(listOf(portrait, portrait), CombineRules())[0].notes)
+    }
+
+    @Test
+    fun theEncoderSizeIsFoundExactly() {
+        // At most 2048 wide: 1822 is the largest even height whose row (2 × 1024) fits; 1824 makes 2 × 1026.
+        val row = Combine.sideBySidePlans(listOf(portrait, portrait), CombineRules(videoSizeOk = { w, _ -> w <= 2048 }, rowHeight = 1920))[0]
+        assertEquals(1822, row.height)
+        assertEquals(2048, row.width)
+        assertEquals(listOf("this phone's encoder can't write 2160×1920; made 2048×1822"), row.notes)
     }
 
     @Test

@@ -296,13 +296,16 @@ private fun screenHeight(context: Context): Int =
         context.resources.displayMetrics.heightPixels
     }
 
-/** Side by side: the row's height, typed in or set to the smallest file's or the screen's. */
+/**
+ * Side by side: the row's height, typed in or set to the smallest file's or the screen's. The field
+ * shows the height [p] can be made at; when that differs from the one asked for, the reason is below.
+ */
 @Composable
-private fun HeightChoice(s: CombineSession, onHeight: (Int?) -> Unit) {
+private fun HeightChoice(s: CombineSession, p: CombinePlan, onHeight: (Int?) -> Unit) {
     val smallest = s.inputs.minOf { it.input.height }
     val context = LocalContext.current
     val screen = remember(context) { screenHeight(context) }
-    val current = s.rowHeight ?: smallest
+    val current = p.height
     var text by remember(current) { mutableStateOf(current.toString()) }
     val typed = text.toIntOrNull()?.takeIf { it in MIN_HEIGHT..MAX_HEIGHT }
     // The smallest file's height is the default, which also tries a small upscale.
@@ -325,6 +328,11 @@ private fun HeightChoice(s: CombineSession, onHeight: (Int?) -> Unit) {
         FilterChip(selected = s.rowHeight == screen, onClick = { apply(screen) }, label = { Text("Screen $screen") })
     }
     if (typed == null) Text("$MIN_HEIGHT to $MAX_HEIGHT", color = warn, fontSize = 12.sp)
+    val asked = s.rowHeight
+    if (asked != null && asked != p.height) {
+        Text("$asked aligned to ${p.height}" + if (p.notes.isEmpty() && s.video) ": videos need an even height" else "", color = dim, fontSize = 12.sp)
+    }
+    p.notes.forEach { Text(it, color = dim, fontSize = 12.sp) }
 }
 
 @Composable
@@ -344,9 +352,8 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
     LayoutPreview(s.inputs, p, Modifier.heightIn(max = 220.dp))
     Text(summary(p) + " · " + scoreText(p), color = dim)
     option.warnings.forEach { Text("• $it", color = warn, fontSize = 13.sp) }
-    p.notes.forEach { Text("• $it", color = warn, fontSize = 13.sp) }
     Losses(p)
-    if (p.layout == Layout.SIDE_BY_SIDE) HeightChoice(s, onHeight)
+    if (p.layout == Layout.SIDE_BY_SIDE) HeightChoice(s, p, onHeight)
     if (option.plans.size > 1) {
         Text("Plans, least loss first", color = Color.White, modifier = Modifier.padding(top = 8.dp))
         Column(Modifier.selectableGroup()) {

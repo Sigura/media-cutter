@@ -280,6 +280,24 @@ object Combine {
     /** 10 % smaller, rounded down to even, so it always gets smaller. */
     private fun shrink(v: Int): Int = (v * 9 / 10) / 2 * 2
 
+    /**
+     * The largest even height up to [h] whose frame ([width] of it) the encoder takes, or [MIN_SIDE]:
+     * a binary search, as sizes the encoder takes mostly go up to one limit, then steps down past
+     * any size it refuses for alignment.
+     */
+    private fun largestEncodable(h: Int, rules: CombineRules, width: (Int) -> Int): Int {
+        fun ok(v: Int) = rules.videoSizeOk(width(v), v)
+        if (h <= MIN_SIDE || ok(h)) return h
+        var lo = MIN_SIDE
+        var hi = h
+        while (hi - lo > 2) {
+            val mid = (lo + hi) / 4 * 2
+            if (ok(mid)) lo = mid else hi = mid
+        }
+        while (lo > MIN_SIDE && !ok(lo)) lo -= 2
+        return lo
+    }
+
     /** Frame rates a GIF can show exactly: 100 / centiseconds. */
     private fun gifFps(fps: Double): Double = 100.0 / maxOf(2, (100 / fps).roundToInt())
 
@@ -306,12 +324,9 @@ object Combine {
             val notes = ArrayList<String>()
             var h = if (!video) asked else minOf(asked.toDouble(), rules.maxVideoHeight.toDouble(), rules.maxVideoWidth / row).let { (it / 2).toInt() * 2 }
             if (h < asked - 1) notes.add("${row(asked).sumOf { it.width }}×$asked is over the ${rules.maxVideoWidth}×${rules.maxVideoHeight} limit")
-            var placements = row(h)
             val capped = h
-            while (video && h > MIN_SIDE && !rules.videoSizeOk(placements.sumOf { it.width }, h)) {
-                h = shrink(h)
-                placements = row(h)
-            }
+            if (video) h = largestEncodable(h, rules) { row(it).sumOf { p -> p.width } }
+            val placements = row(h)
             if (h < capped) notes.add("this phone's encoder can't write ${row(capped).sumOf { it.width }}×$capped; made ${placements.sumOf { it.width }}×$h")
             val x = placements.sumOf { it.width }
             val scales = scaleLosses(inputs, placements, losses)
