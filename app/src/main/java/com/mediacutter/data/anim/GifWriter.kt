@@ -55,6 +55,26 @@ object GifWriter {
         out.write(0x3B)
     }
 
+    /**
+     * A looping GIF of [count] full [w]×[h] frames from [frame] (canvas, delay in centiseconds), each
+     * with its own colour table. Every frame clears its area afterwards, so transparent pixels
+     * never show the frame before. With [lossy], LZW may take a palette colour up to
+     * [GifPalette.LOSSY_DISTANCE] away from a pixel when that makes a longer code.
+     */
+    fun writeFrames(w: Int, h: Int, count: Int, out: OutputStream, progress: WriteProgress, lossy: Boolean = false, frame: (Int) -> Pair<IntArray, Int>) {
+        out.write("GIF89a".toByteArray())
+        out.write(byteArrayOf((w and 0xFF).toByte(), (w shr 8).toByte(), (h and 0xFF).toByte(), (h shr 8).toByte(), 0, 0, 0))
+        // NETSCAPE2.0 application extension: loop forever.
+        out.write(byteArrayOf(0x21, 0xFF.toByte(), 11) + "NETSCAPE2.0".toByteArray() + byteArrayOf(3, 1, 0, 0, 0))
+        val enc = FrameEncoder(w, h, lossy)
+        for (k in 0 until count) {
+            if (progress.onFrame(k, count)) throw InterruptedException()
+            val (canvas, delayCs) = frame(k)
+            enc.write(out, canvas, delayCs, disposal = 2)
+        }
+        out.write(0x3B)
+    }
+
     private class Pending(val out: AnimOut, val input: GifInput, val canvas: IntArray?, val disposal: Int) {
         fun write(o: OutputStream, enc: FrameEncoder) {
             val ref = input.index.frames[out.frame]
@@ -68,7 +88,7 @@ object GifWriter {
     }
 
     /** A full-canvas frame: graphic control extension, descriptor with a local table, LZW data. */
-    internal class FrameEncoder(private val w: Int, private val h: Int) {
+    internal class FrameEncoder(private val w: Int, private val h: Int, private val lossy: Boolean = false) {
         private val indices = ByteArray(w * h)
 
         fun write(o: OutputStream, canvas: IntArray, delayCs: Int, disposal: Int) {
@@ -94,7 +114,7 @@ object GifWriter {
             }
             val minCode = maxOf(2, bits)
             o.write(minCode)
-            GifLzw.encode(indices, indices.size, minCode, o)
+            GifLzw.encode(indices, indices.size, minCode, o, if (lossy) q.near(GifPalette.LOSSY_DISTANCE) else null)
         }
 
         private fun u16(o: OutputStream, v: Int) {
@@ -147,7 +167,34 @@ internal class GifPalette(val colors: IntArray, val transparent: Int, private va
         return best
     }
 
+    /** For each index, the other opaque indices at most [distance] away in RGB, nearest first. */
+    fun near(distance: Int): Array<IntArray> = Array(colors.size) { i ->
+        if (i == transparent) return@Array IntArray(0)
+        val c = colors[i]
+        colors.indices
+            .filter { it != i && it != transparent }
+            .map { it to dist2(c, colors[it]) }
+            .filter { it.second <= distance * distance }
+            .sortedBy { it.second }
+            .take(MAX_NEAR)
+            .map { it.first }
+            .toIntArray()
+    }
+
+    private fun dist2(a: Int, b: Int): Int {
+        val dr = (a shr 16 and 0xFF) - (b shr 16 and 0xFF)
+        val dg = (a shr 8 and 0xFF) - (b shr 8 and 0xFF)
+        val db = (a and 0xFF) - (b and 0xFF)
+        return dr * dr + dg * dg + db * db
+    }
+
     companion object {
+        /** Lossy GIF: how far (RGB distance) a pixel may move to another palette colour. */
+        const val LOSSY_DISTANCE = 24
+
+        /** Lookups per pixel are tried in this many nearby colours at most. */
+        private const val MAX_NEAR = 12
+
         fun build(canvas: IntArray): GifPalette {
             val counts = HashMap<Int, Int>()
             var hasTransparent = false
@@ -230,11 +277,15 @@ internal class GifPalette(val colors: IntArray, val transparent: Int, private va
     }
 }
 
-/** GIF LZW encoder (variable code size up to 12 bits, clear code when the table is full), into data sub-blocks. */
+/**
+ * GIF LZW encoder (variable code size up to 12 bits, clear code when the table is full), into data
+ * sub-blocks. With [near] (lossy) a string that doesn't go on with the pixel's index may go on with
+ * one of its near indices instead; that pixel then decodes to the near colour.
+ */
 internal object GifLzw {
     private const val HASH = 8191 // prime above 2 × 4096 entries
 
-    fun encode(pixels: ByteArray, n: Int, minCode: Int, out: OutputStream) {
+    fun encode(pixels: ByteArray, n: Int, minCode: Int, out: OutputStream, near: Array<IntArray>? = null) {
         val clear = 1 shl minCode
         val eoi = clear + 1
         val keys = IntArray(HASH)
@@ -250,29 +301,39 @@ internal object GifLzw {
             w.finish()
             return
         }
+        var slot = 0
+        // The code of [prefix] followed by [c], or -1 with [slot] the free place for it.
+        fun find(prefix: Int, c: Int): Int {
+            val key = (prefix shl 8) or c
+            slot = (key xor (key ushr 13)) % HASH
+            while (stamp[slot] == gen) {
+                if (keys[slot] == key) return codes[slot]
+                slot = if (slot == 0) HASH - 1 else slot - 1
+            }
+            return -1
+        }
         var prefix = pixels[0].toInt() and 0xFF
         for (i in 1 until n) {
             val c = pixels[i].toInt() and 0xFF
-            val key = (prefix shl 8) or c
-            var slot = (key xor (key ushr 13)) % HASH
-            var found = -1
-            while (stamp[slot] == gen) {
-                if (keys[slot] == key) {
-                    found = codes[slot]
-                    break
+            var found = find(prefix, c)
+            val free = slot
+            if (found < 0 && near != null) {
+                for (a in near[c]) {
+                    found = find(prefix, a)
+                    if (found >= 0) break
                 }
-                slot = if (slot == 0) HASH - 1 else slot - 1
             }
             if (found >= 0) {
                 prefix = found
                 continue
             }
+            val key = (prefix shl 8) or c
             size = emit(w, prefix, size, next)
             prefix = c
             if (next < 4096) {
-                stamp[slot] = gen
-                keys[slot] = key
-                codes[slot] = next++
+                stamp[free] = gen
+                keys[free] = key
+                codes[free] = next++
             } else {
                 w.put(clear, size)
                 gen++

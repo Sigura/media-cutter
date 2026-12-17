@@ -11,12 +11,12 @@
 | Videos the device or the bundled FFmpeg decoders can play (mp4, mkv, webm, avi, ts, …) | ✅ |
 | Animated GIF, WebP and APNG | ✅ |
 | *Open a file* on the home screen; *Open with*, *Edit* and *Share* from other apps (Media Viewer, file managers, galleries); PNG and WebP only under *Edit* and *Share* | ✅ |
-| Several shared files: the first opens, the rest are appended | ✅ |
+| Several shared files (or *Open with* several): *Combine* side by side (best with 2–4 portrait files filling a 16:9 row; files that break a rule get a warning, not a lock; the row height can be typed in or set to the smallest file's or the screen's) or one after another, both offered with one preselected, with the losses of each plan and a quality-loss score; files can be removed or dragged into another order; the result opens in the editor, or, when another app opened them, the app goes back to it | ◐ output not checked on a device |
 | Files without a path (picker, cloud, other apps' storage): copied to the cache with progress, saved to `Movies/MediaCutter` or `Pictures/MediaCutter`, no draft | ◐ not checked on a device |
 | *Edit* from another app returns the saved file to it | ◐ not checked with Google Photos, Samsung Gallery or Files |
 | File type from the extension, or from the first 200 bytes when the extension is missing or wrong | ✅ |
 | Cuts in progress listed on the home screen; reopening a file continues its cut (draft keyed by path, size and modification time, so a changed file starts over); long press removes one, with *Undo* | ✅ |
-| *Append file*: a second file of the same kind joins the cut (videos with videos, animations with animations) | ✅ |
+| *Append file*: asks how the file joins: added to the cut (same kind only: videos with videos, animations with animations), or *Combine* side by side or one after another; a way that can't be done is greyed out with the reason | ◐ question not checked on a device |
 
 ### Editing
 

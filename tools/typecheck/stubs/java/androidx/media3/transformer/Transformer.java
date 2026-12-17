@@ -26,6 +26,8 @@ public final class Transformer {
     public Builder removeAllListeners() { return this; }
     public Builder setUsePlatformDiagnostics(boolean enabled) { return this; }
     public Builder setEncoderFactory(Codec.EncoderFactory encoderFactory) { return this; }
+    public Builder setVideoMimeType(String videoMimeType) { return this; }
+    public Builder setMuxerFactory(Muxer.Factory muxerFactory) { return this; }
     public Transformer build() { return null; }
   }
   public interface Listener {

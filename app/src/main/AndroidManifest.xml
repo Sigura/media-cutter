@@ -87,7 +87,7 @@
                 <data android:mimeType="image/png" />
                 <data android:mimeType="image/apng" />
             </intent-filter>
-            <!-- Several files: the first is opened, the rest are appended (same kind only). -->
+            <!-- Several files: Combine (side by side or one after another). -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
