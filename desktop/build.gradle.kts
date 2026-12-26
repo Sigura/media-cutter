@@ -36,7 +36,7 @@ compose.desktop {
             // jpackage writes the Maintainer field as "<vendor> <debMaintainer>".
             vendor = "Sigura"
             linux {
-                debMaintainer = "Sigura@users.noreply.github.com"
+                debMaintainer = "adudnik@gmail.com"
                 debPackageVersion = "0.1.0+" + (project.findProperty("gitHash") as? String ?: "dev")
                 menuGroup = "AudioVideo"
                 appCategory = "video"
