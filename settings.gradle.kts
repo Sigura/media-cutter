@@ -17,3 +17,4 @@ dependencyResolutionManagement {
 rootProject.name = "media-cutter"
 include(":app")
 include(":core")
+include(":desktop")
