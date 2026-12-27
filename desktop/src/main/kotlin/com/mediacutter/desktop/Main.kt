@@ -52,7 +52,11 @@ import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.media.Opened
 import com.mediacutter.data.media.Sources
 import com.mediacutter.data.media.Thumbs
+import com.mediacutter.data.media.VideoReader
 import com.mediacutter.data.meta.MetaStore
+import com.mediacutter.desktop.video.Ffmpeg
+import com.mediacutter.desktop.video.FfmpegPlayer
+import com.mediacutter.desktop.video.FfmpegVideoReader
 import com.mediacutter.ui.SettingsScreen
 import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
@@ -78,14 +82,17 @@ private sealed interface Screen {
     class Editing(val editor: CutEditor) : Screen
 }
 
-/** The desktop app: the Android app's editor on animated GIF, WebP and APNG files. */
+/** The desktop app: the Android app's editor on videos (through ffmpeg) and animated GIF, WebP and APNG files. */
 private class DesktopApp {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     val meta = MetaStore(File(Dirs.cache, "frames"))
     val drafts: Drafts = PropertiesDrafts(File(Dirs.data, "drafts"))
     val settings = DesktopSettings()
     val messages = Messages()
-    val saves = DesktopSaves(scope, messages, DesktopTrash.home())
+    val saves = DesktopSaves(scope, messages, DesktopTrash.home(), hevc = { settings.value.value.hevc })
+
+    /** Videos open through ffmpeg; without it they say so. */
+    private val videoReader: ((String) -> VideoReader)? = if (Ffmpeg.available) ::FfmpegVideoReader else null
 
     var screen by mutableStateOf<Screen>(Screen.Home)
     var settingsOpen by mutableStateOf(false)
@@ -110,7 +117,7 @@ private class DesktopApp {
             }
             val (opened, draft) = try {
                 withContext(Dispatchers.IO) {
-                    val o = Sources.open(file, meta, video = null, isCancelled = { job?.isActive != true }, progress = report)
+                    val o = Sources.open(file, meta, videoReader, isCancelled = { job?.isActive != true }, progress = report)
                     o to (o as? Opened.Ok)?.let { drafts.get(SourceKey(file.path, it.source.size, it.source.mtime)) }
                 }
             } catch (e: InterruptedException) {
@@ -141,7 +148,7 @@ private class DesktopApp {
     /** Appends [file] to the open cut; the editor adds it to its strip and preview through [appended]. */
     fun append(editor: CutEditor, file: File) {
         scope.launch {
-            when (val o = withContext(Dispatchers.IO) { Sources.open(file, meta, video = null, isCancelled = { false }) }) {
+            when (val o = withContext(Dispatchers.IO) { Sources.open(file, meta, videoReader, isCancelled = { false }) }) {
                 is Opened.Unsupported -> messages.show(o.message)
                 is Opened.Ok -> {
                     editor.append(o.source, o.table)
@@ -166,12 +173,12 @@ private class DesktopApp {
     }
 }
 
-private val ANIMATIONS = setOf("gif", "webp", "png", "apng")
+private val OPENABLE = setOf("gif", "webp", "png", "apng", "mp4", "m4v", "mov", "mkv", "webm", "avi", "3gp", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv")
 
 /** The system's file chooser; null when cancelled. */
 private fun FrameWindowScope.chooseFile(title: String): File? {
     val d = FileDialog(window, title, FileDialog.LOAD)
-    d.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in ANIMATIONS }
+    d.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in OPENABLE }
     d.isVisible = true
     val name = d.file ?: return null
     return File(d.directory, name)
@@ -210,9 +217,9 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when (val s = app.screen) {
-            Screen.Home -> Home(app, onOpen = { chooseFile("Open an animation")?.let(app::open) })
+            Screen.Home -> Home(app, onOpen = { chooseFile("Open a video or animation")?.let(app::open) })
             is Screen.Opening -> Opening(app, s)
-            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add an animation")?.let { app.append(s.editor, it) } })
+            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add a file")?.let { app.append(s.editor, it) } })
         }
         if (app.settingsOpen) {
             val editor = (app.screen as? Screen.Editing)?.editor
@@ -230,7 +237,8 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
 private fun Home(app: DesktopApp, onOpen: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Media Cutter", color = Color.White, fontSize = 24.sp)
-        Text("Remove blocks of frames from a GIF, animated WebP or APNG and save the result next to it.", color = Color(0xFFB0BAC5))
+        Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it.", color = Color(0xFFB0BAC5))
+        if (!Ffmpeg.available) Text("Videos need ffmpeg: install the ffmpeg package to edit them.", color = Color(0xFFFFCC80))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onOpen) { Text("Open a file") }
             OutlinedButton(onClick = { app.settingsOpen = true }) { Text("Settings") }
@@ -270,7 +278,11 @@ private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit)
     val thumbs = remember(editor) {
         Thumbs(app.scope, heightPx).also { t -> editor.sources.forEachIndexed { i, s -> t.add(s, editor.table(i)) } }
     }
-    val preview = remember(editor) { Preview(editor, scope, players = null) }
+    val preview = remember(editor) {
+        Preview(editor, scope) { files, listener ->
+            FfmpegPlayer(files, listener, editor::table) { i -> editor.sources[i].let { it.width to it.height } }
+        }
+    }
     DisposableEffect(editor) {
         editor.onAnimFrame = { src, i, canvas, w, h ->
             thumbs.putAnimFrame(src, i, canvas, w, h, keepEvery = maxOf(1, editor.table(src).count / 400))
@@ -288,9 +300,9 @@ private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit)
     }
     var saving by remember(editor) { mutableStateOf(false) }
     if (saving) {
-        SaveDialog(editor, onSave = { replace, eachBlock, _, smoothSeams ->
+        SaveDialog(editor, onSave = { replace, eachBlock, withoutSound, smoothSeams ->
             saving = false
-            val r = editor.saveRequest(replace, withoutSound = false, smoothSeams = smoothSeams)
+            val r = editor.saveRequest(replace, withoutSound, smoothSeams)
             app.saves.save(r, eachBlock) { _, replaced ->
                 val open = (app.screen as? Screen.Editing)?.editor === editor
                 // The original is in the trash: the editor on it closes.
