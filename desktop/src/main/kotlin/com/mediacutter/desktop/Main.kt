@@ -58,6 +58,8 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.mediacutter.data.Messages
 import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.fs.Log
+import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.media.CombineProbe
 import com.mediacutter.data.media.Probed
 import com.mediacutter.domain.Combine
@@ -93,6 +95,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.io.File
+import java.io.IOException
 import java.text.DateFormat
 import java.util.Date
 
@@ -198,6 +201,10 @@ private class DesktopApp {
                     val probed = (editor.sources.map { it.file } + files).map { CombineProbe.probe(it, meta, videoReader, { false }) }
                     Triple(opened, probed, Combine.analyse(probed.map { it.input }, CombineRules()))
                 }
+            } catch (e: IOException) {
+                Log.w(TAG, "Can't read $files", e)
+                messages.show("Can't read this file: ${e.message ?: e.javaClass.simpleName}")
+                return@launch
             } finally {
                 appendReading = null
             }
