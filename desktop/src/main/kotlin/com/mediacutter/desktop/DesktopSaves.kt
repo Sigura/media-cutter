@@ -67,7 +67,6 @@ class DesktopSaves(
 
     private fun saveVideo(r: SaveRequest, eachBlock: Boolean, onSaved: (File, Boolean) -> Unit) {
         if (!Ffmpeg.available) return messages.show("Videos need ffmpeg, which isn't installed")
-        if (r.smoothSeams) messages.show("Smoothing seams isn't available for videos on the desktop yet: saving without it")
         fun write(one: SaveRequest, clips: List<Clip>): (File, (Float) -> Boolean) -> Unit = { part, progress ->
             // A clip from a file without sound would leave the joined sound track short: then there is none.
             val sound = one.hasSound && !one.withoutSound && one.sources.distinct().all { FfmpegVideoReader(it.path).info().hasAudio }

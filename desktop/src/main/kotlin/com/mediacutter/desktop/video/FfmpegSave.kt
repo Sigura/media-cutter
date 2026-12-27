@@ -3,12 +3,22 @@ package com.mediacutter.desktop.video
 import com.mediacutter.data.save.SaveRequest
 import com.mediacutter.domain.Clip
 import com.mediacutter.domain.ExportPlan
+import com.mediacutter.domain.FramePos
+import com.mediacutter.domain.Seams
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.EncodedImageFormat
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.ImageInfo
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.io.File
 
 /**
  * Writes the clips of a video cut to [part] (MP4) with ffmpeg. Exact: each clip decoded from its
  * first frame to its last and re-encoded in one go (H.264, or HEVC with the setting), at the
- * source's bitrate times *Quality*. *No quality loss*: each clip stream-copied from its keyframe,
+ * source's bitrate times *Quality*, with *Smooth seams* faded in by ffmpeg's blend. *No quality loss*: each clip stream-copied from its keyframe,
  * then the copies joined. [progress] gets 0..1 and returns true to cancel. Blocking.
  */
 class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, private val hevc: Boolean) {
@@ -28,22 +38,93 @@ class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, priv
 
     private fun encode(part: File, sound: Boolean, progress: (Float) -> Boolean) {
         val (w, h) = displaySize(r.sources[clips[0].source])
-        val inputs = clips.flatMap { clipInput(it) }
-        val graph = buildString {
-            for (k in clips.indices) {
-                append("[$k:v:0]scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v$k];")
-                if (sound) append("[$k:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a$k];")
+        val fit = "scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2"
+        val seams = if (r.smoothSeams) seamFiles(part, fit, w, h) else emptyMap()
+        try {
+            val inputs = clips.flatMap { clipInput(it) } + seams.values.flatMap { listOf("-loop", "1", "-i", it.path) }
+            val seamInput = seams.keys.withIndex().associate { (k, clip) -> clip to clips.size + k }
+            val fades = if (seams.isEmpty()) emptyList() else Seams.clipFades(clips, Seams.videoSeams(clips), r.tables::get)
+            val graph = buildString {
+                for (k in clips.indices) {
+                    append("[$k:v:0]$fit,setsar=1,setpts=PTS-STARTPTS")
+                    // The seam before clip k fades out over its first frames, the one after it in over its last. Frames
+                    // are told apart by their time from the clip's first one (blend's frame count starts at 1 on some versions).
+                    val tol = r.tables[clips[k].source].let { t -> t.spanUs(clips[k].first, clips[k].first) / 2 }
+                    fun weight(after: Boolean) = fades[k].filter { it.afterSeam == after }.takeIf { it.isNotEmpty() }
+                        ?.joinToString("+") { f -> "if(lt(abs(T-${num(f.relUs / 1e6)}),${num(tol / 1e6)}),${num(f.weight.toDouble())},0)" }
+                    val blends = listOfNotNull(
+                        seamInput[k]?.let { i -> weight(true)?.let { i to it } },
+                        seamInput[k + 1]?.let { i -> weight(false)?.let { i to it } },
+                    )
+                    if (blends.isEmpty()) {
+                        append(",format=yuv420p[v$k];")
+                    } else {
+                        append(",format=gbrp[s$k];")
+                        var cur = "s$k"
+                        for ((i, w8) in blends) {
+                            append("[$i:v:0]scale=$w:$h,format=gbrp[r${k}_$i];")
+                            append("[$cur][r${k}_$i]blend=all_expr='A+($w8)*(B-127.5)':shortest=1[t${k}_$i];")
+                            cur = "t${k}_$i"
+                        }
+                        append("[$cur]format=yuv420p[v$k];")
+                    }
+                    if (sound) append("[$k:a:0]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a$k];")
+                }
+                for (k in clips.indices) append(if (sound) "[v$k][a$k]" else "[v$k]")
+                append("concat=n=${clips.size}:v=1:a=${if (sound) 1 else 0}[v]")
+                if (sound) append("[a]")
             }
-            for (k in clips.indices) append(if (sound) "[v$k][a$k]" else "[v$k]")
-            append("concat=n=${clips.size}:v=1:a=${if (sound) 1 else 0}[v]")
-            if (sound) append("[a]")
+            val codec = Ffmpeg.videoCodec(hevc)
+            val rate = r.videoBitrate?.let { listOf("-b:v", "$it", "-maxrate", "${it * 3 / 2}", "-bufsize", "${it * 2}") } ?: listOf("-crf", "20")
+            val cmd = listOf(Ffmpeg.ffmpeg!!, "-hide_banner", "-v", "error", "-nostdin", "-y", "-progress", "pipe:1") + inputs +
+                listOf("-filter_complex", graph, "-map", "[v]") + (if (sound) listOf("-map", "[a]", "-c:a", "aac", "-b:a", "192k") else emptyList()) +
+                codec + rate + listOf("-preset", "medium", "-movflags", "+faststart", "-f", "mp4", part.path)
+            run(cmd, 0L, progress)
+        } finally {
+            seams.values.forEach { it.delete() }
         }
-        val codec = Ffmpeg.videoCodec(hevc)
-        val rate = r.videoBitrate?.let { listOf("-b:v", "$it", "-maxrate", "${it * 3 / 2}", "-bufsize", "${it * 2}") } ?: listOf("-crf", "20")
-        val cmd = listOf(Ffmpeg.ffmpeg!!, "-hide_banner", "-v", "error", "-nostdin", "-y", "-progress", "pipe:1") + inputs +
-            listOf("-filter_complex", graph, "-map", "[v]") + (if (sound) listOf("-map", "[a]", "-c:a", "aac", "-b:a", "192k") else emptyList()) +
-            codec + rate + listOf("-preset", "medium", "-movflags", "+faststart", "-f", "mp4", part.path)
-        run(cmd, 0L, progress)
+    }
+
+    /**
+     * *Smooth seams*: per clip after a seam, the difference picture of the seam (as Android's
+     * SeamEffect: (a − b) / 2 + 127.5 per RGB channel, at most [RESIDUAL_WIDTH] wide) in a PNG next
+     * to [part]. A seam whose ends differ by [Seams.MAX_DIFF] or more is left as it is.
+     */
+    private fun seamFiles(part: File, fit: String, w: Int, h: Int): Map<Int, File> {
+        val rw = minOf(RESIDUAL_WIDTH, w)
+        val rh = maxOf(1, h * rw / w)
+        fun frame(p: FramePos): IntArray? {
+            val t = r.tables[p.source]
+            val cmd = listOf(
+                Ffmpeg.ffmpeg!!, "-hide_banner", "-v", "error", "-nostdin",
+                "-seek_timestamp", "1", "-ss", Ffmpeg.us(t.baseUs + t.timeUs(p.frame) - 500), "-i", r.sources[p.source].path,
+                "-frames:v", "1", "-an", "-vf", "$fit,scale=$rw:$rh", "-pix_fmt", "bgra", "-f", "rawvideo", "-",
+            )
+            return bgraImage(cmd, rw, rh)?.let { b -> IntArray(rw * rh).also { b.readPixels(it) } }
+        }
+        val out = LinkedHashMap<Int, File>()
+        try {
+            writeSeams(out, rw, rh, part, ::frame)
+        } catch (e: Throwable) {
+            out.values.forEach { it.delete() }
+            throw e
+        }
+        return out
+    }
+
+    private fun writeSeams(out: MutableMap<Int, File>, rw: Int, rh: Int, part: File, frame: (FramePos) -> IntArray?) {
+        for (s in Seams.videoSeams(clips)) {
+            val a = frame(s.a) ?: continue
+            val b = frame(s.b) ?: continue
+            if (Seams.meanDiff(a, b) >= Seams.MAX_DIFF) continue
+            val px = Seams.residual(a, b)
+            val bytes = ByteBuffer.allocate(px.size * 4).order(ByteOrder.LITTLE_ENDIAN).apply { asIntBuffer().put(px) }.array()
+            val png = Image.makeRaster(ImageInfo(rw, rh, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, rw * 4)
+                .encodeToData(EncodedImageFormat.PNG) ?: throw IOException("Can't write the seam picture")
+            val f = File(part.parentFile, "${part.name}.seam${s.clip}.png")
+            out[s.clip] = f
+            f.writeBytes(png.bytes)
+        }
     }
 
     private fun copy(part: File, sound: Boolean, progress: (Float) -> Boolean) {
@@ -78,6 +159,11 @@ class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, priv
     }
 
     private fun run(cmd: List<String>, doneUs: Long, progress: (Float) -> Boolean) = Ffmpeg.runWithProgress(cmd, doneUs, totalUs, progress)
+
+    private companion object {
+        /** Width of the difference pictures: a seam's difference is smooth, so a small one does. */
+        const val RESIDUAL_WIDTH = 480
+    }
 
     /** The picture size of [file], turned upright. */
     private fun displaySize(file: File): Pair<Int, Int> {

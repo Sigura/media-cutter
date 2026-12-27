@@ -3,6 +3,7 @@ package com.mediacutter.desktop.video
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /** The ffmpeg and ffprobe programs on the PATH; videos need both. */
@@ -80,6 +81,9 @@ object Ffmpeg {
         if (i <= 0) null else l.substring(0, i) to l.substring(i + 1).removeSurrounding("\"")
     }.toMap()
 }
+
+/** A number for an ffmpeg filter or option: dot decimal, at most six places. */
+internal fun num(d: Double) = String.format(Locale.US, "%.6f", d).trimEnd('0').trimEnd('.')
 
 /** Reads a process's error output on its own thread so the process never blocks on it; keeps the last lines. */
 class Drain(stream: InputStream, private val onLine: (String) -> Unit = {}) {

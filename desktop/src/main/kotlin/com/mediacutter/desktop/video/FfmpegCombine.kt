@@ -4,7 +4,6 @@ import com.mediacutter.data.save.CombineJob
 import com.mediacutter.domain.Combine
 import com.mediacutter.domain.Layout
 import java.io.File
-import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -75,5 +74,3 @@ fun writeCombinedVideo(job: CombineJob, part: File, progress: (Float) -> Boolean
         length + listOf("-fps_mode", "vfr", "-preset", "medium", "-movflags", "+faststart", "-f", "mp4", part.path)
     Ffmpeg.runWithProgress(cmd, 0L, plan.durationUs, progress)
 }
-
-private fun num(d: Double) = String.format(Locale.US, "%.6f", d).trimEnd('0').trimEnd('.')
