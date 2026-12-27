@@ -27,7 +27,7 @@ object CombineProbe {
      * its reason. [progress] goes from 0 to 1 while a video's frame table is read.
      */
     fun probe(file: File, meta: MetaStore, isCancelled: () -> Boolean, progress: (Float) -> Unit = {}): Probed {
-        val o = Sources.open(file, meta, isCancelled, progress)
+        val o = Sources.open(file, meta, ::VideoFrames, isCancelled, progress)
         if (o !is Opened.Ok) return Probed(file, CombineInput(file.name, null, 0, 0, 0, 0, bytes = file.length()), null, emptyList(), null, null)
         val s = o.source
         val t = o.table

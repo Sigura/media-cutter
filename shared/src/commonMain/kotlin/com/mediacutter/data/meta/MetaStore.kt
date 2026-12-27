@@ -1,7 +1,6 @@
 package com.mediacutter.data.meta
 
-import android.content.Context
-import android.util.Log
+import com.mediacutter.data.fs.Log
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.domain.FrameTable
 import java.io.BufferedInputStream
@@ -18,8 +17,7 @@ import java.security.MessageDigest
  * per source (a 1-hour 30 fps video is ~1.8 MB); files unused for 90 days are removed. Blocking:
  * call on IO. The cache is an optimisation only: every failure reads as a miss.
  */
-class MetaStore(context: Context) {
-    private val dir = File(context.filesDir, "frames")
+class MetaStore(private val dir: File) {
 
     private fun fileFor(path: String, size: Long, mtime: Long): File {
         val md = MessageDigest.getInstance("SHA-1").digest("$path|$size|$mtime".toByteArray())

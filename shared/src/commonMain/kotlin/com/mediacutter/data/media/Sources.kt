@@ -17,7 +17,7 @@ sealed class Source(val file: File) {
     abstract val width: Int
     abstract val height: Int
 
-    class Video(file: File, val info: VideoInfo, val frames: VideoFrames) : Source(file) {
+    class Video(file: File, val info: VideoInfo, val frames: VideoReader) : Source(file) {
         private val turned = info.rotation == 90 || info.rotation == 270
         override val width get() = if (turned) info.height else info.width
         override val height get() = if (turned) info.width else info.height
@@ -41,15 +41,16 @@ object Sources {
 
     /**
      * Opens [file] for editing: the frame table comes from [meta] when the file is unchanged,
-     * else from the container. Blocking; never throws for a bad file, it says why instead.
+     * else from the container; videos go to the platform's [video] reader, null where there is none.
+     * Blocking; never throws for a bad file, it says why instead.
      */
-    fun open(file: File, meta: MetaStore, isCancelled: () -> Boolean, progress: (Float) -> Unit = {}): Opened {
+    fun open(file: File, meta: MetaStore, video: ((String) -> VideoReader)?, isCancelled: () -> Boolean, progress: (Float) -> Unit = {}): Opened {
         if (!file.isFile) return Opened.Unsupported("The file is gone: ${file.path}")
         if (!file.canRead()) return Opened.Unsupported("The file can't be read. Is storage access allowed?")
         return try {
             val kind = FileTypes.detect(file)
             when {
-                kind.type == MediaType.VIDEO -> openVideo(file, meta, isCancelled, progress)
+                kind.type == MediaType.VIDEO -> if (video == null) Opened.Unsupported("Videos can't be edited here yet.") else openVideo(file, meta, video(file.path), isCancelled, progress)
                 else -> openAnimated(file, meta, isCancelled)
             }
         } catch (e: InterruptedException) {
@@ -65,8 +66,7 @@ object Sources {
         }
     }
 
-    private fun openVideo(file: File, meta: MetaStore, isCancelled: () -> Boolean, progress: (Float) -> Unit): Opened {
-        val frames = VideoFrames(file.path)
+    private fun openVideo(file: File, meta: MetaStore, frames: VideoReader, isCancelled: () -> Boolean, progress: (Float) -> Unit): Opened {
         val info = frames.info()
         if (!info.decodable) return Opened.Unsupported("This device can't decode this video (${info.mime}).")
         val src = Source.Video(file, info, frames)

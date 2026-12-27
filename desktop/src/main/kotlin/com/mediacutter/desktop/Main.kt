@@ -1,117 +1,309 @@
 package com.mediacutter.desktop
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.FrameWindowScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
-import com.mediacutter.data.anim.ApngAnim
-import com.mediacutter.data.anim.FileSource
-import com.mediacutter.data.anim.GifIndex
-import com.mediacutter.data.anim.WebpAnim
-import com.mediacutter.domain.FrameTable
-import java.io.File
-import java.io.RandomAccessFile
+import androidx.compose.ui.window.rememberWindowState
+import com.mediacutter.data.Messages
+import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.fs.SourceKey
+import com.mediacutter.data.media.Opened
+import com.mediacutter.data.media.Sources
+import com.mediacutter.data.media.Thumbs
+import com.mediacutter.data.meta.MetaStore
+import com.mediacutter.ui.SettingsScreen
+import com.mediacutter.ui.cut.CutActions
+import com.mediacutter.ui.cut.CutEditor
+import com.mediacutter.ui.cut.CutScreen
+import com.mediacutter.ui.cut.LocalThumbs
+import com.mediacutter.ui.cut.Preview
+import com.mediacutter.ui.cut.SaveDialog
+import com.mediacutter.ui.cut.SaveProgress
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.awt.FileDialog
+import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
-private class Animation(val kind: String, val width: Int, val height: Int, val table: FrameTable)
-
-private sealed interface Loaded {
-    data object Loading : Loaded
-    class Ok(val anim: Animation) : Loaded
-    class Failed(val message: String) : Loaded
+private sealed interface Screen {
+    data object Home : Screen
+    data class Opening(val name: String, val progress: Float = 0f) : Screen
+    class Editing(val editor: CutEditor) : Screen
 }
 
-// The same container checks and scans as Anim.info in :app, which can't be shared: its decoders draw with android.graphics.
-private fun readAnimation(file: File): Animation {
-    val head = ByteArray(4096)
-    val n = RandomAccessFile(file, "r").use { it.read(head) }
-    val h = head.copyOf(maxOf(n, 0))
-    return when {
-        n >= 6 && String(h, 0, 3, Charsets.US_ASCII) == "GIF" -> FileSource(file).use { src ->
-            val g = GifIndex.scan(src)
-            Animation("GIF", g.width, g.height, FrameTable.fromDelays(IntArray(g.frames.size) { g.frames[it].delayMs }))
+/** The desktop app: the Android app's editor on animated GIF, WebP and APNG files. */
+private class DesktopApp {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    val meta = MetaStore(File(Dirs.cache, "frames"))
+    val drafts: Drafts = PropertiesDrafts(File(Dirs.data, "drafts"))
+    val settings = DesktopSettings()
+    val messages = Messages()
+    val saves = DesktopSaves(scope, messages, DesktopTrash.home())
+
+    var screen by mutableStateOf<Screen>(Screen.Home)
+    var settingsOpen by mutableStateOf(false)
+    var draftList by mutableStateOf<List<Drafts.Draft>>(emptyList())
+    private var openJob: Job? = null
+
+    fun refreshDrafts(after: Job? = null) {
+        scope.launch {
+            after?.join()
+            draftList = withContext(Dispatchers.IO) { drafts.all().filter { File(it.sources[0].path).isFile } }
         }
-        WebpAnim.isAnimated(h) -> {
-            val w = WebpAnim.scan(file) ?: error("Not an animated WebP")
-            Animation("WebP", w.width, w.height, FrameTable.fromDelays(IntArray(w.frames.size) { w.frames[it].durationMs }))
+    }
+
+    fun open(file: File) {
+        openJob?.cancel()
+        screen = Screen.Opening(file.name)
+        openJob = scope.launch {
+            val job = coroutineContext[Job]
+            val report = { p: Float ->
+                scope.launch { (screen as? Screen.Opening)?.let { screen = it.copy(progress = p) } }
+                Unit
+            }
+            val (opened, draft) = try {
+                withContext(Dispatchers.IO) {
+                    val o = Sources.open(file, meta, video = null, isCancelled = { job?.isActive != true }, progress = report)
+                    o to (o as? Opened.Ok)?.let { drafts.get(SourceKey(file.path, it.source.size, it.source.mtime)) }
+                }
+            } catch (e: InterruptedException) {
+                screen = Screen.Home
+                return@launch
+            }
+            when (opened) {
+                is Opened.Unsupported -> {
+                    screen = Screen.Home
+                    messages.show(opened.message)
+                }
+                is Opened.Ok -> {
+                    val editor = CutEditor(
+                        scope, meta, drafts, opened.source, opened.table, settings.value.value,
+                        onSettings = settings::update, draft = draft?.takeIf { it.sources.size == 1 },
+                    )
+                    screen = Screen.Editing(editor)
+                }
+            }
         }
-        ApngAnim.looksAnimated(h) -> {
-            val a = FileSource(file).use { ApngAnim.scan(it) } ?: error("Not an animated PNG")
-            Animation("APNG", a.width, a.height, FrameTable.fromDelays(IntArray(a.frames.size) { a.frames[it].delayMs }))
+    }
+
+    fun cancelOpening() {
+        openJob?.cancel()
+        screen = Screen.Home
+    }
+
+    /** Appends [file] to the open cut; the editor adds it to its strip and preview through [appended]. */
+    fun append(editor: CutEditor, file: File) {
+        scope.launch {
+            when (val o = withContext(Dispatchers.IO) { Sources.open(file, meta, video = null, isCancelled = { false }) }) {
+                is Opened.Unsupported -> messages.show(o.message)
+                is Opened.Ok -> {
+                    editor.append(o.source, o.table)
+                    appended?.invoke()
+                }
+            }
         }
-        else -> error("Not an animated GIF, WebP or APNG")
+    }
+
+    var appended: (() -> Unit)? = null
+
+    fun closeEditor(keepDraft: Boolean = true) {
+        val e = (screen as? Screen.Editing)?.editor ?: return
+        val saved = if (keepDraft) e.saveDraftNow() else null
+        e.close()
+        screen = Screen.Home
+        refreshDrafts(after = saved)
+    }
+
+    fun removeDraft(d: Drafts.Draft) {
+        refreshDrafts(scope.launch(Dispatchers.IO) { drafts.remove(d.sources[0]) })
     }
 }
 
-private fun secs(us: Long) = "%.3f s".format(us / 1_000_000.0)
+private val ANIMATIONS = setOf("gif", "webp", "png", "apng")
+
+/** The system's file chooser; null when cancelled. */
+private fun FrameWindowScope.chooseFile(title: String): File? {
+    val d = FileDialog(window, title, FileDialog.LOAD)
+    d.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in ANIMATIONS }
+    d.isVisible = true
+    val name = d.file ?: return null
+    return File(d.directory, name)
+}
+
+fun main(args: Array<String>) {
+    val app = DesktopApp()
+    app.refreshDrafts()
+    args.firstOrNull()?.let { app.open(File(it)) }
+    application {
+        val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
+        val title = (app.screen as? Screen.Editing)?.editor?.sources?.firstOrNull()?.file?.name?.let { "$it — Media Cutter" } ?: "Media Cutter"
+        Window(
+            onCloseRequest = {
+                val e = (app.screen as? Screen.Editing)?.editor
+                if (e == null) exitApplication() else app.scope.launch { e.saveDraftNow().join(); exitApplication() }
+            },
+            state = state,
+            title = title,
+        ) {
+            MaterialTheme(colorScheme = darkColorScheme()) { Root(app) }
+        }
+    }
+}
 
 @Composable
-private fun FrameTableView(path: String?) {
-    var state by remember { mutableStateOf<Loaded>(Loaded.Loading) }
-    LaunchedEffect(path) {
-        state = if (path == null) {
-            Loaded.Failed("Usage: media-cutter <animated GIF, WebP or APNG>")
-        } else {
-            withContext(Dispatchers.IO) {
-                try {
-                    Loaded.Ok(readAnimation(File(path)))
-                } catch (e: Exception) {
-                    Loaded.Failed("$path: ${e.message ?: e.javaClass.simpleName}")
-                }
+private fun FrameWindowScope.Root(app: DesktopApp) {
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        app.messages.flow.collect { m ->
+            launch {
+                val r = snackbar.showSnackbar(m.text, m.actionLabel, duration = if (m.long || m.actionLabel != null) SnackbarDuration.Long else SnackbarDuration.Short)
+                if (r == SnackbarResult.ActionPerformed) m.onAction?.invoke() else m.onDismiss?.invoke()
             }
         }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        when (val s = state) {
-            Loaded.Loading -> Text("Reading $path…")
-            is Loaded.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
-            is Loaded.Ok -> {
-                val t = s.anim.table
-                Text(path.orEmpty(), style = MaterialTheme.typography.titleMedium)
-                Text("${s.anim.kind}, ${s.anim.width} × ${s.anim.height}, ${t.count} frames, ${secs(t.endUs)}")
-                LazyColumn(Modifier.padding(top = 12.dp)) {
-                    item {
-                        Row {
-                            Text("Frame", Modifier.width(80.dp), style = MaterialTheme.typography.labelLarge)
-                            Text("Starts", Modifier.width(120.dp), style = MaterialTheme.typography.labelLarge)
-                            Text("Duration", style = MaterialTheme.typography.labelLarge)
-                        }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        when (val s = app.screen) {
+            Screen.Home -> Home(app, onOpen = { chooseFile("Open an animation")?.let(app::open) })
+            is Screen.Opening -> Opening(app, s)
+            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add an animation")?.let { app.append(s.editor, it) } })
+        }
+        if (app.settingsOpen) {
+            val editor = (app.screen as? Screen.Editing)?.editor
+            val settings by app.settings.value.collectAsState()
+            SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.settingsOpen = false }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)) {
+            SnackbarHost(snackbar)
+            SaveProgress(app.saves.running)
+        }
+    }
+}
+
+@Composable
+private fun Home(app: DesktopApp, onOpen: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Media Cutter", color = Color.White, fontSize = 24.sp)
+        Text("Remove blocks of frames from a GIF, animated WebP or APNG and save the result next to it.", color = Color(0xFFB0BAC5))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onOpen) { Text("Open a file") }
+            OutlinedButton(onClick = { app.settingsOpen = true }) { Text("Settings") }
+        }
+        val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+        LazyColumn {
+            if (app.draftList.isNotEmpty()) item(key = "drafts") {
+                Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
+            }
+            items(app.draftList, key = { "d:" + it.sources[0].path }) { d ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).clickable { app.open(File(d.sources[0].path)) }.padding(vertical = 10.dp)) {
+                        Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(dates.format(Date(d.time)), color = Color(0xFF8A96A3), fontSize = 12.sp)
                     }
-                    items(t.count) { i ->
-                        Row {
-                            Text("$i", Modifier.width(80.dp))
-                            Text(secs(t.timeUs(i)), Modifier.width(120.dp))
-                            Text(secs(t.spanUs(i, i)))
-                        }
-                    }
+                    TextButton(onClick = { app.removeDraft(d) }) { Text("Forget") }
                 }
             }
         }
     }
 }
 
-fun main(args: Array<String>) = application {
-    Window(onCloseRequest = ::exitApplication, title = "Media Cutter") {
-        MaterialTheme {
-            Surface(Modifier.fillMaxSize()) {
-                FrameTableView(args.firstOrNull())
-            }
+@Composable
+private fun Opening(app: DesktopApp, s: Screen.Opening) {
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Reading ${s.name}…", color = Color.White)
+        Spacer(Modifier.height(12.dp))
+        LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
+        TextButton(onClick = app::cancelOpening) { Text("Stop") }
+    }
+}
+
+@Composable
+private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val heightPx = with(LocalDensity.current) { 64.dp.roundToPx() }
+    val thumbs = remember(editor) {
+        Thumbs(app.scope, heightPx).also { t -> editor.sources.forEachIndexed { i, s -> t.add(s, editor.table(i)) } }
+    }
+    val preview = remember(editor) { Preview(editor, scope, players = null) }
+    DisposableEffect(editor) {
+        editor.onAnimFrame = { src, i, canvas, w, h ->
+            thumbs.putAnimFrame(src, i, canvas, w, h, keepEvery = maxOf(1, editor.table(src).count / 400))
         }
+        app.appended = {
+            thumbs.add(editor.sources.last(), editor.table(editor.sources.size - 1))
+            preview.sourceAdded()
+        }
+        onDispose {
+            editor.onAnimFrame = null
+            app.appended = null
+            preview.release()
+            thumbs.close()
+        }
+    }
+    var saving by remember(editor) { mutableStateOf(false) }
+    if (saving) {
+        SaveDialog(editor, onSave = { replace, eachBlock, _, smoothSeams ->
+            saving = false
+            val r = editor.saveRequest(replace, withoutSound = false, smoothSeams = smoothSeams)
+            app.saves.save(r, eachBlock) { _, replaced ->
+                val open = (app.screen as? Screen.Editing)?.editor === editor
+                // The original is in the trash: the editor on it closes.
+                if (replaced && open) app.closeEditor(keepDraft = false)
+                if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.refreshDrafts(after = editor.dropDraft())
+            }
+        }, onDismiss = { saving = false })
+    }
+    CompositionLocalProvider(LocalThumbs provides thumbs) {
+        CutScreen(
+            editor, thumbs, preview,
+            CutActions(back = { app.closeEditor() }, save = { saving = true }, append = onAppend, settings = { app.settingsOpen = true }, desktop = true, tv = false),
+            covered = app.settingsOpen,
+        )
     }
 }

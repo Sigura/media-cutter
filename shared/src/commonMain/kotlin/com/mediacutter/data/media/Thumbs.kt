@@ -1,14 +1,10 @@
 package com.mediacutter.data.media
 
-import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
-import android.os.Build
-import android.util.Log
+import com.mediacutter.data.fs.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.domain.FrameTable
 import kotlinx.coroutines.CoroutineScope
@@ -25,19 +21,19 @@ data class ThumbRequest(val source: Int, val frame: Int, val exact: Boolean)
 /**
  * Filmstrip thumbnails (todo §13.1): only what is on screen is decoded, newest request set first;
  * while one loads, the nearest decoded frame of the same source stands in. Videos decode with one
- * `MediaMetadataRetriever` per source on its own thread (Media Viewer README §3.4); animations
+ * platform thumbnailer per source on its own thread; animations
  * get the frames their analysis decodes, and decode the rest on demand.
  */
 class Thumbs(private val scope: CoroutineScope, private val heightPx: Int) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private class PerSource(val source: Source, val table: FrameTable) {
-        /** One thread per source: the retriever is used, and released, only there. */
+        /** One thread per source: the thumbnailer is used, and released, only there. */
         val thread = Dispatchers.IO.limitedParallelism(1)
         @Volatile var closed = false
         val frames = TreeMap<Int, ImageBitmap>()
         var wanted: List<ThumbRequest> = emptyList()
         var job: Job? = null
-        var retriever: MediaMetadataRetriever? = null
+        var thumbnailer: VideoThumbnailer? = null
         var anim: AnimDecoder? = null
     }
 
@@ -129,19 +125,10 @@ class Thumbs(private val scope: CoroutineScope, private val heightPx: Int) {
     }
 
     private fun videoFrame(ps: PerSource, s: Source.Video, frame: Int, exact: Boolean): ImageBitmap? {
-        val r = ps.retriever ?: MediaMetadataRetriever().also {
-            it.setDataSource(s.path)
-            ps.retriever = it
-        }
+        val t = ps.thumbnailer ?: s.frames.thumbnailer().also { ps.thumbnailer = it }
         val us = ps.table.baseUs + ps.table.timeUs(frame)
-        val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
         val w = (heightPx.toLong() * s.width / s.height.coerceAtLeast(1)).toInt().coerceAtLeast(1)
-        val bmp = if (Build.VERSION.SDK_INT >= 27) {
-            r.getScaledFrameAtTime(us, option, w, heightPx)
-        } else {
-            r.getFrameAtTime(us, option)?.let { b -> Bitmap.createScaledBitmap(b, w, heightPx, true).also { if (it !== b) b.recycle() } }
-        }
-        return bmp?.asImageBitmap()
+        return t.frame(us, exact, w, heightPx)
     }
 
     private fun animFrame(ps: PerSource, s: Source.Animated, frame: Int): ImageBitmap? {
@@ -156,13 +143,8 @@ class Thumbs(private val scope: CoroutineScope, private val heightPx: Int) {
         return scaled(d.canvas, s.info.width, s.info.height)
     }
 
-    private fun scaled(canvas: IntArray, w: Int, h: Int): ImageBitmap {
-        val full = Bitmap.createBitmap(canvas, w, h, Bitmap.Config.ARGB_8888)
-        val tw = (heightPx.toLong() * w / h).toInt().coerceAtLeast(1)
-        val small = Bitmap.createScaledBitmap(full, tw, heightPx, true)
-        if (small !== full) full.recycle()
-        return small.asImageBitmap()
-    }
+    private fun scaled(canvas: IntArray, w: Int, h: Int): ImageBitmap =
+        scaledArgbImage(canvas, w, h, (heightPx.toLong() * w / h).toInt().coerceAtLeast(1), heightPx)
 
     private fun put(source: Int, frame: Int, bmp: ImageBitmap) {
         synchronized(lock) {
@@ -187,7 +169,7 @@ class Thumbs(private val scope: CoroutineScope, private val heightPx: Int) {
                 ps.job?.cancel()
                 cleanup.launch(ps.thread) {
                     try {
-                        ps.retriever?.release()
+                        ps.thumbnailer?.release()
                     } catch (e: IOException) {
                         Log.w(TAG, "Retriever release failed", e)
                     }

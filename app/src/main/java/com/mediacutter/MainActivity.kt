@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -84,6 +85,7 @@ import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
 import com.mediacutter.ui.cut.CutScreen
 import com.mediacutter.ui.cut.LocalThumbs
+import com.mediacutter.ui.cut.ExoVideoPlayer
 import com.mediacutter.ui.cut.Preview
 import com.mediacutter.ui.cut.SaveDialog
 import com.mediacutter.ui.cut.SaveProgress
@@ -386,7 +388,7 @@ class MainActivity : ComponentActivity() {
         val thumbs = remember(editor) {
             Thumbs(app.appScope, heightPx).also { t -> editor.sources.forEachIndexed { i, s -> t.add(s, editor.table(i)) } }
         }
-        val preview = remember(editor) { Preview(ctx, editor, scope) }
+        val preview = remember(editor) { Preview(editor, scope) { files, listener -> ExoVideoPlayer(ctx, files, listener) } }
         // Playback stops when the app goes to the background.
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { preview.stopPlaying() }
         DisposableEffect(editor) {
@@ -430,7 +432,7 @@ class MainActivity : ComponentActivity() {
             CutScreen(
                 editor, thumbs, preview,
                 CutActions(back = ::closeEditor, save = { saving = true }, append = onAppend, settings = { app.state.settingsOpen = true }, desktop = desktop, tv = tv),
-                tabletopHinge = hinge?.bounds,
+                tabletopHinge = hinge?.bounds?.let { IntRect(it.left, it.top, it.right, it.bottom) },
                 covered = app.state.settingsOpen,
             )
         }

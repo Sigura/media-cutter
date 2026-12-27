@@ -1,13 +1,5 @@
 package com.mediacutter.data.media
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.os.Build
 import com.mediacutter.data.anim.ApngAnim
 import com.mediacutter.data.anim.ApngInfo
 import com.mediacutter.data.anim.CanvasSource
@@ -16,9 +8,7 @@ import com.mediacutter.data.anim.GifCodec
 import com.mediacutter.data.anim.GifIndex
 import com.mediacutter.data.anim.GifIndexInfo
 import com.mediacutter.data.anim.WebpAnim
-import com.mediacutter.data.anim.WebpEncoder
 import com.mediacutter.data.anim.WebpInfo
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -125,34 +115,24 @@ object Anim {
         override fun close() = r.close()
     }
 
-    /** Draws frames with the platform decoder on one full-size bitmap. */
+    /** Draws frames with the platform decoder on one full-size canvas. */
     private abstract class BitmapDecoder(info: AnimInfo, start: Int) : AnimDecoder {
         protected val w = info.width
         protected val h = info.height
-        protected val bitmap: Bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        protected val draw = Canvas(bitmap)
-        private val replace = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }
-        private val over = Paint()
-        private val clear = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+        protected val draw: FrameCanvas = frameCanvas(w, h)
         override val canvas = IntArray(w * h)
         override var index = start - 1
         protected val count = info.frameCount
 
-        protected fun clearRect(x: Int, y: Int, fw: Int, fh: Int) {
-            draw.drawRect(x.toFloat(), y.toFloat(), (x + fw).toFloat(), (y + fh).toFloat(), clear)
-        }
+        protected fun clearRect(x: Int, y: Int, fw: Int, fh: Int) = draw.clearRect(x, y, fw, fh)
 
         protected fun drawFrame(bytes: ByteArray, x: Int, y: Int, blend: Boolean) {
-            val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: throw IOException("frame ${index + 1} can't be decoded")
-            draw.drawBitmap(b, x.toFloat(), y.toFloat(), if (blend) over else replace)
-            b.recycle()
+            if (!draw.drawFrame(bytes, x, y, blend)) throw IOException("frame ${index + 1} can't be decoded")
         }
 
-        protected fun publish() {
-            bitmap.getPixels(canvas, 0, w, 0, 0, w, h)
-        }
+        protected fun publish() = draw.pixels(canvas)
 
-        override fun close() = bitmap.recycle()
+        override fun close() = draw.close()
     }
 
     private class WebpDecoder(file: File, private val info: AnimInfo, start: Int) : BitmapDecoder(info, start) {
@@ -165,7 +145,7 @@ object Anim {
             if (i >= count) return false
             val f = frames[i]
             if (first) {
-                draw.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                draw.clear()
                 first = false
             } else {
                 val p = frames[i - 1]
@@ -187,7 +167,6 @@ object Anim {
     private class ApngDecoder(file: File, info: AnimInfo, start: Int) : BitmapDecoder(info, start) {
         private val src = FileSource(file)
         private val apng = info.apng!!
-        private var saved: Bitmap? = null
         private var first = true
 
         override fun next(): Boolean {
@@ -195,20 +174,17 @@ object Anim {
             if (i >= count) return false
             val f = apng.frames[i]
             if (first) {
-                draw.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                draw.clear()
                 first = false
             } else {
                 val p = apng.frames[i - 1]
                 val dispose = if (i - 1 == 0 && p.dispose == 2) 1 else p.dispose
                 when {
                     dispose == 1 -> clearRect(p.x, p.y, p.width, p.height)
-                    dispose == 2 -> saved?.let { draw.drawBitmap(it, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) }) }
+                    dispose == 2 -> draw.restore()
                 }
             }
-            if (f.dispose == 2 && i > 0) {
-                val s = saved ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { saved = it }
-                Canvas(s).drawBitmap(bitmap, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC) })
-            }
+            if (f.dispose == 2 && i > 0) draw.save()
             index = i
             drawFrame(ApngAnim.standalone(src, apng, f), f.x, f.y, blend = f.over && i > 0)
             publish()
@@ -217,7 +193,6 @@ object Anim {
 
         override fun close() {
             super.close()
-            saved?.recycle()
             src.close()
         }
     }
@@ -249,17 +224,22 @@ class AnimCanvases(private val files: List<File>, private val infos: List<AnimIn
     }
 }
 
-/** Composed WebP frames through the platform encoder: lossless on API 30+, quality 100 below. */
-object PlatformWebpEncoder : WebpEncoder {
-    override fun encode(canvas: IntArray, width: Int, height: Int): ByteArray {
-        val b = Bitmap.createBitmap(canvas, width, height, Bitmap.Config.ARGB_8888)
-        try {
-            val out = ByteArrayOutputStream()
-            val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else @Suppress("DEPRECATION") Bitmap.CompressFormat.WEBP
-            if (!b.compress(format, 100, out)) throw IOException("The WebP encoder failed")
-            return out.toByteArray()
-        } finally {
-            b.recycle()
-        }
-    }
+/**
+ * A full-size ARGB canvas the platform draws decoded frames on (standalone WebP or PNG images),
+ * with one saved copy for APNG's dispose-to-previous.
+ */
+interface FrameCanvas : Closeable {
+    /** Every pixel transparent. */
+    fun clear()
+    fun clearRect(x: Int, y: Int, w: Int, h: Int)
+    /** Decodes [bytes] and draws them at [x], [y]: over the canvas when [blend], else replacing it. False when they can't be decoded. */
+    fun drawFrame(bytes: ByteArray, x: Int, y: Int, blend: Boolean): Boolean
+    /** Keeps a copy of the canvas for [restore]. */
+    fun save()
+    /** Puts back the copy [save] kept; nothing when there is none. */
+    fun restore()
+    /** Copies the canvas (unpremultiplied ARGB) into [out]. */
+    fun pixels(out: IntArray)
 }
+
+expect fun frameCanvas(w: Int, h: Int): FrameCanvas
