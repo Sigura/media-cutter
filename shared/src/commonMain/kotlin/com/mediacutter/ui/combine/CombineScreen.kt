@@ -1,6 +1,7 @@
 package com.mediacutter.ui.combine
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,7 +67,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,20 +85,15 @@ import com.mediacutter.domain.CombineOption
 import com.mediacutter.domain.CombinePlan
 import com.mediacutter.domain.Layout
 import com.mediacutter.domain.Loss
-import com.mediacutter.ui.AppState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
-import android.content.Context
-import android.os.Build
-import android.view.WindowManager
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 
@@ -193,6 +188,7 @@ private val dim = Color(0xFFB0BAC5)
 private val faint = Color(0xFF8C98A6)
 private val warn = Color(0xFFFFCC80)
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun CombineScreen(
     s: CombineSession,
@@ -289,12 +285,8 @@ private const val MIN_HEIGHT = 16
 private const val MAX_HEIGHT = 4096
 
 /** The display's height in pixels in the current orientation. */
-private fun screenHeight(context: Context): Int =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds.height()
-    } else {
-        context.resources.displayMetrics.heightPixels
-    }
+@Composable
+expect fun screenHeight(): Int
 
 /**
  * Side by side: the row's height, typed in or set to the smallest file's or the screen's. The field
@@ -303,8 +295,7 @@ private fun screenHeight(context: Context): Int =
 @Composable
 private fun HeightChoice(s: CombineSession, p: CombinePlan, onHeight: (Int?) -> Unit) {
     val smallest = s.inputs.minOf { it.input.height }
-    val context = LocalContext.current
-    val screen = remember(context) { screenHeight(context) }
+    val screen = screenHeight()
     val current = p.height
     var text by remember(current) { mutableStateOf(current.toString()) }
     val typed = text.toIntOrNull()?.takeIf { it in MIN_HEIGHT..MAX_HEIGHT }
@@ -409,7 +400,7 @@ private fun Details(s: CombineSession, running: List<SaveTask>, onStart: () -> U
 /** The output frame with each input's thumbnail where the plan puts it; one after another shows one frame per input. */
 @Composable
 private fun LayoutPreview(inputs: List<Probed>, p: CombinePlan, modifier: Modifier) {
-    val thumbs = remember(inputs) { inputs.map { it.thumb?.asImageBitmap() } }
+    val thumbs = remember(inputs) { inputs.map { it.thumb } }
     val frames = if (p.layout == Layout.SIDE_BY_SIDE) listOf(p.placements) else p.placements.map { listOf(it) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (f in frames) {
@@ -489,7 +480,7 @@ private fun Inputs(inputs: List<Probed>, onRemove: (Int) -> Unit, onMove: (Int, 
                         .drawBehind { if (dragged) drawRect(Color(0x33FFCC80)) }
                         .padding(vertical = 4.dp),
                 ) {
-                    val thumb = remember(p) { p.thumb?.asImageBitmap() }
+                    val thumb = remember(p) { p.thumb }
                     if (thumb != null) {
                         Image(thumb, contentDescription = null, modifier = Modifier.size(width = (40f * thumb.width / thumb.height).dp, height = 40.dp))
                     } else {
@@ -547,14 +538,13 @@ private fun Inputs(inputs: List<Probed>, onRemove: (Int) -> Unit, onMove: (Int, 
  * done is greyed out with its first reason.
  */
 @Composable
-fun AppendDialog(ch: AppState.AppendChoice, onAdd: () -> Unit, onCombine: (Layout) -> Unit, onDismiss: () -> Unit) {
-    val a = ch.analysis
+fun AppendDialog(name: String, a: CombineAnalysis, addRefused: String?, onAdd: () -> Unit, onCombine: (Layout) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Append ${ch.probed.last().file.name}") },
+        title = { Text("Append $name") },
         text = {
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                AppendOption("Add to this cut", "Its frames join the timeline after the open file, to cut and save together", ch.addRefused, onAdd)
+                AppendOption("Add to this cut", "Its frames join the timeline after the open file, to cut and save together", addRefused, onAdd)
                 for (l in Layout.entries) {
                     val o = a.option(l)
                     val what = o.best?.let { summary(it) + if (it.losses.isEmpty()) ", nothing lost" else ", ${it.losses.size} loss" + if (it.losses.size == 1) "" else "es" }

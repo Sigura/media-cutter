@@ -89,3 +89,15 @@ The D-pad steps frames (`←` / `→`) and jumps between boundaries (`↑` / `�
 Animations are saved in their own format: GIF as GIF, WebP as WebP, APNG as APNG. Kept frames are copied as they are; only the frame after each cut is redrawn.
 
 The cut is written as `name.cut.ext` next to the first file (`name.cut-2.ext`, … if that exists). Progress shows at the bottom of the screen, over the editor and the home screen, and in a notification, both with *Cancel*. You can go on editing, open another file or leave the app while it saves; the screen stays on while the app is in front.
+
+## Desktop
+
+The desktop app works like the Android app on a wide screen: same editor, keys, scenes, settings and save options. The differences:
+
+- **Opening.** *Open a file* or *Combine files* on the home screen, a file dropped on the window, or *Open with Media Cutter* in the file manager. One file opens in the editor; several go to *Combine*. Files dropped on the editor get the same question as *Append file*: add them to the cut, or combine them with it. Running `/opt/media-cutter/bin/media-cutter file…` does the same as a drop.
+- **Videos** need ffmpeg (`sudo apt install ffmpeg`). Without it the home screen says so, and only GIF, WebP and APNG open.
+- **Saving.** The cut is written next to the source, as on Android. While a save runs, the window title shows its progress ("Saving clip.mp4 42 %"), also with the window minimised, and the computer doesn't go to sleep. Closing the window then asks whether to close when the save is done or to stop it; a stopped save leaves no file. *Exact* saves of HDR videos stay HDR as HEVC when libx265 is there and every joined file has the same transfer; otherwise they become SDR, and the message after the save says which.
+- **Replace original** moves the original to the trash of the disk it is on (the file manager's trash shows it). *Replaced originals* on the home screen lists it for 7 days with *Restore*.
+- **When it crashes**, the app starts again on a crash screen with the report and the same buttons as on Android. The restart opens no file, so a file that crashes the app isn't opened again.
+
+The desktop keeps its cuts in progress, the list of replaced originals and crash reports in `~/.local/share/media-cutter`, the frame cache in `~/.cache/media-cutter` (or under `$XDG_DATA_HOME` and `$XDG_CACHE_HOME`), and its settings in the Java preferences (`~/.java/.userPrefs/media-cutter`).

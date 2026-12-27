@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         hasAccess = storageAccess()
-        app.state.refreshDrafts()
+        app.state.drafts.refresh()
         if (savedInstanceState == null) handle(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) { Root() }
@@ -320,7 +320,7 @@ class MainActivity : ComponentActivity() {
                 Button(onClick = onOpen) { Text("Open a file") }
                 OutlinedButton(onClick = { app.state.settingsOpen = true }) { Text("Settings") }
             }
-            val drafts = app.state.drafts
+            val drafts = app.state.drafts.list
             val trashed by produceState(emptyList<Trash.Ticket>()) {
                 withContext(Dispatchers.IO) { app.trash }.items.collect { value = it }
             }
@@ -332,7 +332,7 @@ class MainActivity : ComponentActivity() {
                 items(drafts, key = { "d:" + it.sources[0].path }) { d ->
                     Column(
                         Modifier.fillMaxWidth()
-                            .combinedClickable(onLongClick = { app.state.removeDraft(d) }) { app.state.open(d.sources[0].path) }
+                            .combinedClickable(onLongClick = { app.state.drafts.remove(d) }) { app.state.open(d.sources[0].path) }
                             .padding(vertical = 10.dp),
                     ) {
                         Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -417,7 +417,7 @@ class MainActivity : ComponentActivity() {
         BackHandler { closeEditor() }
         app.state.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
             AppendDialog(
-                ch,
+                ch.probed.last().file.name, ch.analysis, ch.addRefused,
                 onAdd = { app.state.appendToCut(ch) },
                 onCombine = { app.state.appendCombined(ch, it) },
                 onDismiss = { app.state.dismissAppend(ch) },
@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity() {
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.
             if (replaced && open) app.state.closeEditor(keepDraft = false)
-            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.refreshDrafts(after = editor.dropDraft())
+            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.drafts.refresh(after = editor.dropDraft())
             if ((forCaller || backToCaller) && !isFinishing) {
                 val last = ++saved == files
                 if (last && (app.state.screen as? Screen.Editing)?.editor === editor) app.state.closeEditor(keepDraft = false)

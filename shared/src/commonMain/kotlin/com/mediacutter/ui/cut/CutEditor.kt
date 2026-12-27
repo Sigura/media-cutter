@@ -12,6 +12,7 @@ import com.mediacutter.data.SaveMode
 import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.fs.TAG
+import com.mediacutter.data.media.Opened
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
 import com.mediacutter.data.meta.MetaStore
@@ -552,6 +553,18 @@ class CutEditor(
         analysisJobs.add(null)
         apply(cut.append(sources.size - 1, t.count))
         startAnalysis(sources.size - 1, auto = true)
+    }
+
+    /** Why [o] can't be [append]ed: a file that doesn't open, another kind, or another animation format. Null when it can. */
+    fun appendRefusal(o: Opened): String? {
+        val first = sources.first()
+        return when {
+            o is Opened.Unsupported -> o.message
+            o is Opened.Ok && (o.source is Source.Video) != isVideo -> "Only videos can be joined with videos, and animations with animations"
+            o is Opened.Ok && first is Source.Animated && (o.source as Source.Animated).info.kind != first.info.kind ->
+                "An animation can only be joined with one of the same format"
+            else -> null
+        }
     }
 
     // ------------------------------------------------------------------ draft
