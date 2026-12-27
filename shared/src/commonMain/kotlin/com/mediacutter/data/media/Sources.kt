@@ -50,7 +50,7 @@ object Sources {
         return try {
             val kind = FileTypes.detect(file)
             when {
-                kind.type == MediaType.VIDEO -> if (video == null) Opened.Unsupported("Videos can't be edited here yet.") else openVideo(file, meta, video(file.path), isCancelled, progress)
+                kind.type == MediaType.VIDEO -> if (video == null) Opened.Unsupported("Videos need ffmpeg, which isn't installed.") else openVideo(file, meta, video(file.path), isCancelled, progress)
                 else -> openAnimated(file, meta, isCancelled)
             }
         } catch (e: InterruptedException) {

@@ -7,15 +7,18 @@ import com.mediacutter.data.anim.CutException
 import com.mediacutter.data.anim.WriteProgress
 import com.mediacutter.data.fs.Log
 import com.mediacutter.data.fs.TAG
-import com.mediacutter.data.media.AnimInfo
 import com.mediacutter.data.media.SkiaWebpEncoder
 import com.mediacutter.data.save.SavePart
 import com.mediacutter.data.save.SaveRequest
 import com.mediacutter.data.save.SaveTask
 import com.mediacutter.data.save.writeAnimated
+import com.mediacutter.desktop.video.Ffmpeg
+import com.mediacutter.desktop.video.FfmpegSave
+import com.mediacutter.desktop.video.FfmpegVideoReader
 import com.mediacutter.domain.AnimPlan
+import com.mediacutter.domain.Clip
 import com.mediacutter.domain.Cut
-import com.mediacutter.domain.FramePos
+import com.mediacutter.domain.ExportPlan
 import com.mediacutter.domain.SaveNames
 import com.mediacutter.domain.Seams
 import kotlinx.coroutines.CoroutineScope
@@ -27,53 +30,93 @@ import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Saves animated cuts next to the first source, as the Android app does: written to `name.part`
+ * Saves cuts next to the first source, as the Android app does (videos through ffmpeg): written to `name.part`
  * and renamed when complete; *Replace original* moves the original to the desktop trash.
  */
-class DesktopSaves(private val scope: CoroutineScope, private val messages: Messages, private val trash: DesktopTrash) {
+class DesktopSaves(
+    private val scope: CoroutineScope,
+    private val messages: Messages,
+    private val trash: DesktopTrash,
+    /** *Save as HEVC*, read at each save. */
+    private val hevc: () -> Boolean,
+) {
     val running = mutableStateListOf<SaveTask>()
 
     /** [onSaved] gets each saved file and whether it replaced the original. */
     fun save(r: SaveRequest, eachBlock: Boolean, onSaved: (File, Boolean) -> Unit) {
+        if (r.anims.all { it == null }) return saveVideo(r, eachBlock, onSaved)
         val infos = r.anims.map { it ?: return messages.show("Only animations can be joined with animations") }
         if (infos.any { it.kind != infos[0].kind }) return messages.show("An animation can only be joined with one of the same format")
+        val kind = infos[0].kind
+        fun write(one: SaveRequest): (File, (Float) -> Boolean) -> Unit = { part, progress ->
+            val frames = AnimPlan.keptFrames(one.cut)
+            val fades = if (one.smoothSeams) Seams.fades(one.cut, frames) else emptyMap()
+            writeAnimated(one.sources, infos, kind, frames, fades, part, WriteProgress { k, total -> progress(k / total.toFloat()) }, SkiaWebpEncoder)
+        }
         if (!eachBlock) {
-            val frames = AnimPlan.keptFrames(r.cut)
-            if (frames.isEmpty()) return messages.show("Everything is removed: there is nothing to save")
-            scope.launch { run(r, infos, frames, onSaved) }
+            if (AnimPlan.keptFrames(r.cut).isEmpty()) return messages.show("Everything is removed: there is nothing to save")
+            scope.launch { run(r, kind.ext, write(r), onSaved) }
             return
         }
+        eachBlock(r) { one -> run(one, kind.ext, write(one), onSaved) }
+    }
+
+    private fun saveVideo(r: SaveRequest, eachBlock: Boolean, onSaved: (File, Boolean) -> Unit) {
+        if (!Ffmpeg.available) return messages.show("Videos need ffmpeg, which isn't installed")
+        if (r.smoothSeams) messages.show("Smoothing seams isn't available for videos on the desktop yet: saving without it")
+        fun write(one: SaveRequest, clips: List<Clip>): (File, (Float) -> Boolean) -> Unit = { part, progress ->
+            // A clip from a file without sound would leave the joined sound track short: then there is none.
+            val sound = one.hasSound && !one.withoutSound && one.sources.distinct().all { FfmpegVideoReader(it.path).info().hasAudio }
+            FfmpegSave(one, clips, hevc()).write(part, sound, progress)
+        }
+        if (!eachBlock) {
+            val clips = ExportPlan.clips(r.cut, r.tables::get, r.keyframes)
+            if (clips.isEmpty()) {
+                return messages.show(
+                    if (r.cut.segments.all { it.removed }) "Everything is removed: there is nothing to save"
+                    else "No kept block reaches a keyframe: save it exact instead",
+                )
+            }
+            scope.launch { run(r, "mp4", write(r, clips), onSaved) }
+            return
+        }
+        eachBlock(r) { one ->
+            val clips = ExportPlan.clips(one.cut, one.tables::get, one.keyframes)
+            clips.isNotEmpty() && run(one, "mp4", write(one, clips), onSaved)
+        }
+    }
+
+    /** *Each kept block as its own file*: [each] saves one, true when the user cancelled. */
+    private fun eachBlock(r: SaveRequest, each: suspend (SaveRequest) -> Boolean) {
         val kept = r.cut.segments.filter { !it.removed }
         if (kept.isEmpty()) return messages.show("Everything is removed: there is nothing to save")
         val digits = maxOf(2, kept.size.toString().length)
         scope.launch {
             for ((k, s) in kept.withIndex()) {
-                val one = r.copy(cut = Cut(listOf(s)), replaceOriginal = false, part = SavePart(k + 1, digits))
-                if (run(one, infos, AnimPlan.keptFrames(one.cut), onSaved)) break
+                if (each(r.copy(cut = Cut(listOf(s)), replaceOriginal = false, part = SavePart(k + 1, digits)))) break
             }
         }
     }
 
-    /** True when the user cancelled it. */
-    private suspend fun run(r: SaveRequest, infos: List<AnimInfo>, frames: List<FramePos>, onSaved: (File, Boolean) -> Unit): Boolean {
+    /** Writes with [write] to `target.part` and renames it; true when the user cancelled. */
+    private suspend fun run(r: SaveRequest, ext: String, write: (File, (Float) -> Boolean) -> Unit, onSaved: (File, Boolean) -> Unit): Boolean {
         val src = r.sources[0]
-        val kind = infos[0].kind
         val target = withContext(Dispatchers.IO) {
             r.dir.mkdirs()
-            File(r.dir, targetName(r, kind.ext))
+            File(r.dir, targetName(r, ext))
         }
         val part = File(target.path + ".part")
         val stop = AtomicBoolean(false)
         val task = SaveTask(target.name) { stop.set(true) }
         running.add(task)
-        val progress = WriteProgress { k, total ->
-            task.progress = k / total.toFloat()
-            stop.get()
-        }
         var cancelled = false
         val done = try {
-            val fades = if (r.smoothSeams) Seams.fades(r.cut, frames) else emptyMap()
-            withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, fades, part, progress, SkiaWebpEncoder) }
+            withContext(Dispatchers.IO) {
+                write(part) { f ->
+                    task.progress = f
+                    stop.get()
+                }
+            }
             true
         } catch (e: InterruptedException) {
             cancelled = true
