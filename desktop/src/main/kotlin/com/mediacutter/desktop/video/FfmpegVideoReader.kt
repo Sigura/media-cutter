@@ -54,6 +54,14 @@ class FfmpegVideoReader(private val path: String) : VideoReader {
         )
     }
 
+    /** The video's HDR transfer (`smpte2084` for PQ, `arib-std-b67` for HLG), null for SDR. */
+    fun hdrTransfer(): String? {
+        val f = Ffmpeg.flat(
+            Ffmpeg.run(listOf(Ffmpeg.ffprobe!!, "-v", "error", "-select_streams", "${stream()}", "-show_entries", "stream=color_transfer", "-of", "flat", path)),
+        )
+        return f.values.firstOrNull { it == "smpte2084" || it == "arib-std-b67" }
+    }
+
     private fun stream(): Int {
         if (stream < 0) info()
         return stream

@@ -122,10 +122,11 @@ class DesktopSaves(
         val infos = r.anims.map { it ?: return messages.show("Only animations can be joined with animations") }
         if (infos.any { it.kind != infos[0].kind }) return messages.show("An animation can only be joined with one of the same format")
         val kind = infos[0].kind
-        fun write(one: SaveRequest): (File, (Float) -> Boolean) -> Unit = { part, progress ->
+        fun write(one: SaveRequest): (File, (Float) -> Boolean) -> String? = { part, progress ->
             val frames = AnimPlan.keptFrames(one.cut)
             val fades = if (one.smoothSeams) Seams.fades(one.cut, frames) else emptyMap()
             writeAnimated(one.sources, infos, kind, frames, fades, part, WriteProgress { k, total -> progress(k / total.toFloat()) }, SkiaWebpEncoder)
+            null
         }
         if (!eachBlock) {
             if (AnimPlan.keptFrames(r.cut).isEmpty()) return messages.show("Everything is removed: there is nothing to save")
@@ -141,7 +142,7 @@ class DesktopSaves(
             UiMessage(text, actionLabel = "Save exact", long = true, onAction = { saveVideo(one.copy(keyframes = false), false, onSaved) })
         suspend fun runClips(one: SaveRequest, clips: List<Clip>): Boolean {
             var sound = false
-            val write: (File, (Float) -> Boolean) -> Unit = { part, progress ->
+            val write: (File, (Float) -> Boolean) -> String? = { part, progress ->
                 // A clip from a file without sound would leave the joined sound track short: then there is none.
                 sound = one.hasSound && !one.withoutSound && one.sources.distinct().all { FfmpegVideoReader(it.path).info().hasAudio }
                 FfmpegSave(one, clips, hevc()).write(part, sound, progress)
@@ -244,7 +245,7 @@ class DesktopSaves(
      * [retry] gets the failure text and its reason, and may give a message with another way to save.
      */
     private suspend fun run(
-        r: SaveRequest, ext: String, write: (File, (Float) -> Boolean) -> Unit, onSaved: (File, Boolean) -> Unit,
+        r: SaveRequest, ext: String, write: (File, (Float) -> Boolean) -> String?, onSaved: (File, Boolean) -> Unit,
         retry: (String, String) -> UiMessage? = { _, _ -> null },
     ): Boolean {
         if (stopping) return true
@@ -259,8 +260,9 @@ class DesktopSaves(
         val task = SaveTask(target.name) { stop.set(true) }
         running.add(task)
         var cancelled = false
+        var note: String? = null
         val done = try {
-            withContext(Dispatchers.IO) {
+            note = withContext(Dispatchers.IO) {
                 write(part) { f ->
                     task.progress = f
                     stop.get()
@@ -286,7 +288,7 @@ class DesktopSaves(
         } finally {
             running.remove(task)
         }
-        if (done) finish(r, part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
+        if (done) finish(r, part, target, onSaved, note) else withContext(Dispatchers.IO) { part.delete() }
         withContext(Dispatchers.IO) { track(part, false) }
         return cancelled
     }
@@ -297,7 +299,8 @@ class DesktopSaves(
         return SaveNames.partName(src.name, ext, p.index, p.digits) { File(r.dir, it).exists() }
     }
 
-    private suspend fun finish(r: SaveRequest, part: File, target: File, onSaved: (File, Boolean) -> Unit) {
+    private suspend fun finish(r: SaveRequest, part: File, target: File, onSaved: (File, Boolean) -> Unit, note: String?) {
+        val how = note?.let { " ($it)" }.orEmpty()
         val src = r.sources[0]
         if (!withContext(Dispatchers.IO) { part.renameTo(target) }) {
             withContext(Dispatchers.IO) { part.delete() }
@@ -306,7 +309,7 @@ class DesktopSaves(
         }
         if (!r.replaceOriginal) {
             onSaved(target, false)
-            messages.show(UiMessage("Saved ${target.name}", long = true))
+            messages.show(UiMessage("Saved ${target.name}$how", long = true))
             return
         }
         val replaced = withContext(Dispatchers.IO) {
@@ -317,14 +320,14 @@ class DesktopSaves(
         }
         if (replaced == null) {
             onSaved(target, false)
-            messages.show(UiMessage("Saved ${target.name}; the original couldn't be moved to the trash", long = true))
+            messages.show(UiMessage("Saved ${target.name}$how; the original couldn't be moved to the trash", long = true))
             return
         }
         val (ticket, final) = replaced
         onSaved(final, true)
         messages.show(
             UiMessage(
-                "Saved ${final.name}; the original is in the trash",
+                "Saved ${final.name}$how; the original is in the trash",
                 actionLabel = "Undo",
                 onAction = {
                     scope.launch(Dispatchers.IO) {
