@@ -13,6 +13,7 @@ REPO="$(cd "$T/../.." && pwd)"
 export TYPECHECK_WORK="${TYPECHECK_WORK:-${TMPDIR:-/tmp}/media-cutter-typecheck}"
 W="$TYPECHECK_WORK"
 SRC="${SRC:-$REPO/app/src/main/java}"
+CORE="${CORE:-$REPO/core/src/main/kotlin}"
 mkdir -p "$W"
 
 KOTLINC="${KOTLINC:-$W/kotlinc}"
@@ -38,10 +39,10 @@ JAVA_OPTS="-Xmx6g -Xss8m" "$KOTLINC/bin/kotlinc" \
   -Xskip-prerelease-check -Xsuppress-version-warnings \
   -cp "$CP" -d "$OUT" \
   -Xjava-source-roots="$T/stubs/java" \
-  "$SRC" "$T/stubs" > "$LOG" 2>&1
+  "$SRC" "$CORE" "$T/stubs" > "$LOG" 2>&1
 RC=$?
 
-sed -e "s#$SRC/##" -e "s#$T/##" "$LOG" > "$LOG.rel"
+sed -e "s#$SRC/##" -e "s#$CORE/##" -e "s#$T/##" "$LOG" > "$LOG.rel"
 if [[ "${1:-}" == "--all" ]]; then
   cat "$LOG.rel"
 else

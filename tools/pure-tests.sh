@@ -24,8 +24,8 @@ for j in junit/junit/4.13.2/junit-4.13.2 org/hamcrest/hamcrest-core/1.3/hamcrest
     curl -sSfL --retry 4 --retry-delay 3 -o "$f" "https://repo.maven.apache.org/maven2/$j.jar"
 done
 CO="$W/kotlinx-coroutines-core-jvm-1.10.1.jar"
-M="$REPO/app/src/main/java/com/mediacutter"
-T="$REPO/app/src/test/java/com/mediacutter"
+M="$REPO/core/src/main/kotlin/com/mediacutter"
+T="$REPO/core/src/test/kotlin/com/mediacutter"
 OUT="$W/pure-out"
 rm -rf "$OUT"
 echo "pure-tests: compiling" >&2
