@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -91,6 +93,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.FileDialog
@@ -113,7 +116,26 @@ private class DesktopApp {
     val drafts: Drafts = PropertiesDrafts(File(Dirs.data, "drafts"))
     val settings = DesktopSettings()
     val messages = Messages()
-    val saves = DesktopSaves(scope, messages, DesktopTrash.home(), hevc = { settings.value.value.hevc })
+    val saves = DesktopSaves(scope, messages, DesktopTrash.home(), File(Dirs.data, "saving"), hevc = { settings.value.value.hevc })
+
+    /** Closing was asked for while a save runs: the question is shown. */
+    var closeAsked by mutableStateOf(false)
+
+    /** Saves the open cut as a draft, then [exit]s. */
+    fun quit(exit: () -> Unit) {
+        val e = (screen as? Screen.Editing)?.editor
+        if (e == null) exit() else scope.launch { e.saveDraftNow().join(); exit() }
+    }
+
+    /** Closes once no save runs; with [stop], after cancelling them. */
+    fun quitAfterSaves(stop: Boolean, exit: () -> Unit) {
+        closeAsked = false
+        if (stop) saves.stopAll()
+        scope.launch {
+            snapshotFlow { saves.busy }.first { !it }
+            quit(exit)
+        }
+    }
 
     /** Videos open through ffmpeg; without it they say so. */
     private val videoReader: ((String) -> VideoReader)? = if (Ffmpeg.available) ::FfmpegVideoReader else null
@@ -374,20 +396,29 @@ private fun FrameWindowScope.chooseFiles(title: String): List<File> {
 fun main(args: Array<String>) {
     val app = DesktopApp()
     app.cuts.refresh()
+    app.scope.launch(Dispatchers.IO) { app.saves.purgeLeftoverParts() }
     // One file opens, several go to Combine, as when dropped on the window.
     app.drop(args.map(::File))
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
         val title = (app.screen as? Screen.Editing)?.editor?.sources?.firstOrNull()?.file?.name?.let { "$it — Media Cutter" } ?: "Media Cutter"
         Window(
-            onCloseRequest = {
-                val e = (app.screen as? Screen.Editing)?.editor
-                if (e == null) exitApplication() else app.scope.launch { e.saveDraftNow().join(); exitApplication() }
-            },
+            onCloseRequest = { if (app.saves.busy) app.closeAsked = true else app.quit(::exitApplication) },
             state = state,
             title = title,
         ) {
-            MaterialTheme(colorScheme = darkColorScheme()) { Root(app) }
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Root(app)
+                if (app.closeAsked) {
+                    AlertDialog(
+                        onDismissRequest = { app.closeAsked = false },
+                        confirmButton = { TextButton(onClick = { app.quitAfterSaves(stop = false, ::exitApplication) }) { Text("Close when done") } },
+                        dismissButton = { TextButton(onClick = { app.quitAfterSaves(stop = true, ::exitApplication) }) { Text("Stop and close") } },
+                        title = { Text("A save is running") },
+                        text = { Text("Close the window when it is done, or stop it now. A stopped save leaves no file.") },
+                    )
+                }
+            }
         }
     }
 }
