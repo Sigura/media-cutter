@@ -417,7 +417,7 @@ class MainActivity : ComponentActivity() {
         BackHandler { closeEditor() }
         app.state.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
             AppendDialog(
-                ch,
+                ch.probed.last().file.name, ch.analysis, ch.addRefused,
                 onAdd = { app.state.appendToCut(ch) },
                 onCombine = { app.state.appendCombined(ch, it) },
                 onDismiss = { app.state.dismissAppend(ch) },

@@ -175,7 +175,7 @@ class AppState(private val app: MediaCutterApp) {
                     val file = if (copyOf != null) Paths.copyToCache(app, copyOf, { false }, {}).also { copy = it } else File(path!!)
                     app.appScope.launch { appendReading = file.name }
                     val o = Sources.open(file, app.meta, ::VideoFrames, isCancelled = { false })
-                    val probed = (editor.sources.map { it.file } + file).map { CombineProbe.probe(it, app.meta, { false }) }
+                    val probed = (editor.sources.map { it.file } + file).map { CombineProbe.probe(it, app.meta, ::VideoFrames, { false }) }
                     Triple(o, probed, Combine.analyse(probed.map { it.input }, app.combines.rules()))
                 }
             } catch (e: IOException) {
@@ -307,7 +307,7 @@ class AppState(private val app: MediaCutterApp) {
                                 Paths.copyToCache(app, u, cancelled, report).also { s.copies.add(it) }
                             }
                             app.appScope.launch { s.copying = false }
-                            CombineProbe.probe(file, app.meta, cancelled, report)
+                            CombineProbe.probe(file, app.meta, ::VideoFrames, cancelled, report)
                         },
                     )
                 }

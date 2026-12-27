@@ -5,6 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.mediacutter.data.media.AnimInfo
+import com.mediacutter.data.media.Probed
+import com.mediacutter.domain.CombinePlan
 import com.mediacutter.domain.Cut
 import com.mediacutter.domain.FrameTable
 import java.io.File
@@ -49,3 +51,14 @@ data class SaveRequest(
 
 /** File [index] (from 1) of a save split by kept blocks; the number is padded to [digits]. */
 data class SavePart(val index: Int, val digits: Int)
+
+/** What *Combine* writes: [plan] of [inputs] to [target]. */
+data class CombineJob(
+    val inputs: List<Probed>,
+    val plan: CombinePlan,
+    val target: File,
+    /** Side by side: the input whose sound is kept, null for none. */
+    val audioFrom: Int?,
+    val hevc: Boolean,
+    val lossyGif: Boolean,
+)
