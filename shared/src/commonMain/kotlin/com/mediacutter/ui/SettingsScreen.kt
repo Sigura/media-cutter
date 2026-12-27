@@ -1,6 +1,7 @@
 package com.mediacutter.ui
 
-import androidx.activity.compose.BackHandler
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +51,7 @@ import kotlin.math.roundToInt
  * The editor's settings, from home or from the editor's ⋮. With an [editor] open, a change goes
  * through it, so the scene settings regroup the open cut at once.
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SettingsScreen(settings: CutSettings, onChange: ((CutSettings) -> CutSettings) -> Unit, editor: CutEditor?, onBack: () -> Unit) {
     BackHandler(onBack = onBack)

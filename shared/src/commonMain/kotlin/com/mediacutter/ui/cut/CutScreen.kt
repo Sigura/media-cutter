@@ -82,9 +82,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.mediacutter.data.CutSettings
 import com.mediacutter.data.SaveMode
 import com.mediacutter.data.media.Thumbs
@@ -124,7 +124,7 @@ private class KeyHold {
  */
 @Composable
 fun CutScreen(
-    editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: android.graphics.Rect? = null,
+    editor: CutEditor, thumbs: Thumbs, preview: Preview, actions: CutActions, tabletopHinge: IntRect? = null,
     /** A screen over the editor (Settings) has the keys; the editor takes them back when it closes. */
     covered: Boolean = false,
 ) {
@@ -172,7 +172,7 @@ fun CutScreen(
                     TopBar(editor, actions, onScenes = onScenes, showScenesButton = true)
                     PreviewArea(editor, preview, Modifier.weight(1f).fillMaxWidth())
                 }
-                Spacer(Modifier.height(with(density) { tabletopHinge.height().toDp() }))
+                Spacer(Modifier.height(with(density) { tabletopHinge.height.toDp() }))
                 Spacer(Modifier.weight(1f))
                 Transport(editor, preview)
                 Timeline(editor, thumbs, preview, zoom, Modifier.padding(vertical = 4.dp))
@@ -211,7 +211,7 @@ private fun onKey(
     if (e.type != KeyEventType.KeyDown) return false
     if (centre) {
         // The menu opens over the screen and takes the key up, so a new press starts over.
-        if (e.nativeKeyEvent.repeatCount == 0) {
+        if (!e.isRepeat) {
             hold.long = false
         } else if (!hold.long) {
             hold.long = true
@@ -283,7 +283,7 @@ private fun PreviewArea(editor: CutEditor, preview: Preview, modifier: Modifier)
     Box(modifier, contentAlignment = Alignment.Center) {
         val player = preview.player
         if (player != null) {
-            AndroidView(factory = { ctx -> VideoView(ctx).also { it.player = player } }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
+            player.Surface(Modifier.fillMaxSize())
         } else {
             preview.animFrame?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         }

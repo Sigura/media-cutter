@@ -6,6 +6,7 @@ import com.mediacutter.data.CrashHandler
 import com.mediacutter.data.Messages
 import com.mediacutter.data.Settings
 import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.fs.JsonDrafts
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.Trash
 import com.mediacutter.data.meta.MetaStore
@@ -23,8 +24,8 @@ class MediaCutterApp : Application() {
     /** Saves run here, so leaving the editor doesn't stop them (todo §13.1). */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    val meta by lazy { MetaStore(this) }
-    val drafts by lazy { Drafts(File(filesDir, "drafts")) }
+    val meta by lazy { MetaStore(File(filesDir, "frames")) }
+    val drafts: Drafts by lazy { JsonDrafts(File(filesDir, "drafts")) }
     val settings by lazy { Settings(this) }
     val messages = Messages()
     val state by lazy { AppState(this) }

@@ -1,7 +1,7 @@
 package com.mediacutter.ui.cut
 
-import android.os.SystemClock
-import android.util.Log
+import com.mediacutter.data.fs.uptimeMillis
+import com.mediacutter.data.fs.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -124,7 +124,7 @@ class CutEditor(
 
     private fun apply(next: Cut, group: String? = null) {
         if (next === cut) return
-        history.record(cut, SystemClock.uptimeMillis(), group)
+        history.record(cut, uptimeMillis(), group)
         replaceCut(next)
     }
 

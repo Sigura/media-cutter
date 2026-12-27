@@ -17,6 +17,7 @@ import com.mediacutter.data.media.Opened
 import com.mediacutter.data.media.Probed
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
+import com.mediacutter.data.media.VideoFrames
 import com.mediacutter.domain.Combine
 import com.mediacutter.domain.CombineAnalysis
 import com.mediacutter.domain.CombineKind
@@ -110,7 +111,7 @@ class AppState(private val app: MediaCutterApp) {
                         File(path!!)
                     }
                     app.appScope.launch { (screen as? Screen.Opening)?.let { screen = it.copy(name = file.name, progress = 0f, copying = false) } }
-                    val o = Sources.open(file, app.meta, isCancelled = cancelled, progress = report)
+                    val o = Sources.open(file, app.meta, ::VideoFrames, isCancelled = cancelled, progress = report)
                     o to if (copy == null) (o as? Opened.Ok)?.let { app.drafts.get(SourceKey(file.path, it.source.size, it.source.mtime)) } else null
                 }
             } catch (e: InterruptedException) {
@@ -162,7 +163,7 @@ class AppState(private val app: MediaCutterApp) {
         for (k in draft.sources.drop(1)) {
             val f = File(k.path)
             val o = withContext(Dispatchers.IO) {
-                if (SourceKey.of(f) != k) null else Sources.open(f, app.meta, isCancelled = { false }) as? Opened.Ok
+                if (SourceKey.of(f) != k) null else Sources.open(f, app.meta, ::VideoFrames, isCancelled = { false }) as? Opened.Ok
             }
             if (o == null) {
                 app.messages.show("${f.name} changed or is gone: the cut starts over")
@@ -209,7 +210,7 @@ class AppState(private val app: MediaCutterApp) {
                 withContext(Dispatchers.IO) {
                     val file = if (copyOf != null) Paths.copyToCache(app, copyOf, { false }, {}).also { copy = it } else File(path!!)
                     app.appScope.launch { appendReading = file.name }
-                    val o = Sources.open(file, app.meta, isCancelled = { false })
+                    val o = Sources.open(file, app.meta, ::VideoFrames, isCancelled = { false })
                     val probed = (editor.sources.map { it.file } + file).map { CombineProbe.probe(it, app.meta, { false }) }
                     Triple(o, probed, Combine.analyse(probed.map { it.input }, app.combines.rules()))
                 }

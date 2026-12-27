@@ -1,34 +1,18 @@
 package com.mediacutter.ui.cut
 
-import android.content.Context
-import android.graphics.Bitmap
-import android.media.MediaFormat
-import android.net.Uri
-import android.os.SystemClock
-import android.util.Log
-import androidx.annotation.OptIn
+import com.mediacutter.data.fs.uptimeMillis
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.media3.common.Format
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
-import androidx.media3.exoplayer.ExoPlayer
-import com.mediacutter.BuildConfig
+import com.mediacutter.data.fs.Log
 import com.mediacutter.data.fs.TAG
-import com.mediacutter.data.playbackErrorText
+import com.mediacutter.data.media.argbImage
 import com.mediacutter.data.media.Anim
 import com.mediacutter.data.media.AnimDecoder
 import com.mediacutter.data.media.Source
 import com.mediacutter.domain.FramePos
-import com.mediacutter.domain.FrameTable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,9 +32,8 @@ enum class PlayMode { ALL, RESULT, LOOP }
  * *Play result* seeks over removed blocks (Media3 1.7's `CompositionPlayer` is still experimental).
  * While playing, playback moves the editor's playhead; any other move pauses it first.
  */
-@OptIn(UnstableApi::class)
 @Stable
-class Preview(context: Context, private val editor: CutEditor, private val scope: CoroutineScope) {
+class Preview(private val editor: CutEditor, private val scope: CoroutineScope, players: VideoPlayer.Factory?) {
     var playing by mutableStateOf(false)
         private set
     var mode by mutableStateOf(PlayMode.ALL)
@@ -64,34 +47,19 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
     var error by mutableStateOf<String?>(null)
         private set
 
-    val player: ExoPlayer? = if (editor.isVideo) buildPlayer(context) else null
-    private var playJob: Job? = null
+    val player: VideoPlayer? = if (editor.isVideo) players?.create(editor.sources.map { it.file }, object : VideoPlayer.Listener {
+        override fun onReady() = seekPending()
 
-    private fun buildPlayer(context: Context): ExoPlayer {
-        val renderers = DefaultRenderersFactory(context).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
-        return ExoPlayer.Builder(context, renderers)
-            .setLoadControl(DefaultLoadControl.Builder().setTargetBufferBytes(PREVIEW_BUFFER_BYTES).build())
-            .build().apply {
-            setMediaItems(editor.sources.map { MediaItem.fromUri(Uri.fromFile(it.file)) })
-            addListener(object : Player.Listener {
-                override fun onPlayerError(e: PlaybackException) {
-                    Log.w(TAG, "Preview error ${e.errorCodeName}", e)
-                    error = playbackErrorText(e.errorCode)
-                    stopPlaying()
-                }
-
-                override fun onPlaybackStateChanged(state: Int) {
-                    if (state == Player.STATE_READY) seekPending()
-                }
-            })
-            if (BuildConfig.DEBUG) setVideoFrameMetadataListener(::checkShownFrame)
-            prepare()
+        override fun onError(text: String) {
+            error = text
+            stopPlaying()
         }
-    }
+    }) else null
+    private var playJob: Job? = null
 
     /** Adds the last appended source to the player. */
     fun sourceAdded() {
-        player?.addMediaItem(MediaItem.fromUri(Uri.fromFile(editor.sources.last().file)))
+        player?.add(editor.sources.last().file)
     }
 
     // ------------------------------------------------------------------ showing a frame
@@ -110,36 +78,17 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
             return
         }
         pending = p
-        val now = SystemClock.uptimeMillis()
-        if (pl.playbackState != Player.STATE_BUFFERING || now - lastSeek > 120) seekPending()
+        val now = uptimeMillis()
+        if (!pl.buffering || now - lastSeek > 120) seekPending()
     }
 
     private fun seekPending() {
         val pl = player ?: return
         val p = pending ?: return
         pending = null
-        lastSeek = SystemClock.uptimeMillis()
-        if (BuildConfig.DEBUG && !playing) requested = Requested(p, editor.table(p.source))
+        lastSeek = uptimeMillis()
+        if (!playing) pl.expectFrame(p, editor.table(p.source))
         pl.seekTo(p.source, midMs(p))
-    }
-
-    private class Requested(val pos: FramePos, val table: FrameTable)
-
-    /** Debug builds: the frame a paused seek asked for, checked against the frame rendered next. */
-    @Volatile
-    private var requested: Requested? = null
-
-    /**
-     * Debug builds, on the playback thread: logs when the frame shown after a seek isn't the one the
-     * frame table names (the table comes from the platform extractor, the player has its own).
-     */
-    private fun checkShownFrame(presentationTimeUs: Long, releaseTimeNs: Long, format: Format, mediaFormat: MediaFormat?) {
-        val r = requested ?: return
-        requested = null
-        val shown = r.table.frameAt(presentationTimeUs)
-        if (shown != r.pos.frame) {
-            Log.w(TAG, "Preview shows frame $shown at $presentationTimeUs µs for frame ${r.pos.frame} of source ${r.pos.source}")
-        }
     }
 
     private fun midMs(p: FramePos): Long {
@@ -154,7 +103,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
     private var decoderSource = -1
     private var animTarget: FramePos? = null
     private var animJob: Job? = null
-    private var bitmaps = arrayOfNulls<Bitmap>(2)
+    private var bitmaps = arrayOfNulls<ImageBitmap>(2)
     private var flip = 0
 
     private fun showAnim(p: FramePos) {
@@ -184,10 +133,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
             while (d.index < p.frame) if (!d.next()) return null
             // Two bitmaps used in turn: the one on screen is never written.
             flip = 1 - flip
-            val b = bitmaps[flip]?.takeIf { it.width == s.width && it.height == s.height }
-                ?: Bitmap.createBitmap(s.width, s.height, Bitmap.Config.ARGB_8888).also { bitmaps[flip] = it }
-            b.setPixels(d.canvas, 0, s.width, 0, 0, s.width, s.height)
-            b.asImageBitmap()
+argbImage(d.canvas, s.width, s.height, bitmaps[flip]?.takeIf { it.width == s.width && it.height == s.height }).also { bitmaps[flip] = it }
         } catch (e: IOException) {
             Log.w(TAG, "Frame ${p.frame} of ${s.path} can't be decoded", e)
             error = "Frame ${p.frame + 1} can't be decoded."
@@ -246,7 +192,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
     }
 
     /** Moves the playhead with the video and jumps where the cut doesn't go on in the file. */
-    private suspend fun followVideo(pl: ExoPlayer, start: Int) {
+    private suspend fun followVideo(pl: VideoPlayer, start: Int) {
         var block = start
         val loopBlock = start
         while (scope.isActive) {
@@ -254,9 +200,9 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
             val cut = editor.cut
             if (block >= cut.size) break
             val seg = cut[block]
-            val src = pl.currentMediaItemIndex
-            val f = editor.table(src).frameAt(pl.currentPosition * 1000)
-            val ended = pl.playbackState == Player.STATE_ENDED
+            val src = pl.source
+            val f = editor.table(src).frameAt(pl.positionMs * 1000)
+            val ended = pl.ended
             if (src == seg.source && f in seg.first..seg.last && !ended) {
                 editor.seek(FramePos(src, f), block)
                 continue
@@ -283,7 +229,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
         val loopBlock = start
         var p = editor.current
         while (scope.isActive) {
-            val t0 = SystemClock.uptimeMillis()
+            val t0 = uptimeMillis()
             val img = withContext(animThread) { decodeAnim(p) } ?: break
             animFrame = img
             editor.seek(p, block)
@@ -299,7 +245,7 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
                 block = next
                 FramePos(cut[next].source, cut[next].first)
             }
-            delay((delayMs - (SystemClock.uptimeMillis() - t0)).coerceAtLeast(0))
+            delay((delayMs - (uptimeMillis() - t0)).coerceAtLeast(0))
         }
         playing = false
     }
@@ -313,9 +259,3 @@ class Preview(context: Context, private val editor: CutEditor, private val scope
         if (d != null) CoroutineScope(animThread).launch { d.close() }
     }
 }
-
-/**
- * Read-ahead of the preview player. The default for a video is up to 144 MB in the Java heap, which a
- * high-bitrate video fills while thumbnails and scene analysis need it too (OutOfMemoryError in Media Viewer).
- */
-private const val PREVIEW_BUFFER_BYTES = 32 * 1024 * 1024
