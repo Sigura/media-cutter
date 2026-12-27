@@ -58,7 +58,6 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.mediacutter.data.Messages
 import com.mediacutter.data.fs.Drafts
-import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.media.Opened
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
@@ -68,6 +67,7 @@ import com.mediacutter.data.meta.MetaStore
 import com.mediacutter.desktop.video.Ffmpeg
 import com.mediacutter.desktop.video.FfmpegPlayer
 import com.mediacutter.desktop.video.FfmpegVideoReader
+import com.mediacutter.ui.CutsInProgress
 import com.mediacutter.ui.SettingsScreen
 import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
@@ -107,15 +107,8 @@ private class DesktopApp {
 
     var screen by mutableStateOf<Screen>(Screen.Home)
     var settingsOpen by mutableStateOf(false)
-    var draftList by mutableStateOf<List<Drafts.Draft>>(emptyList())
+    val cuts = CutsInProgress(scope, drafts, meta, messages, videoReader)
     private var openJob: Job? = null
-
-    fun refreshDrafts(after: Job? = null) {
-        scope.launch {
-            after?.join()
-            draftList = withContext(Dispatchers.IO) { drafts.all().filter { File(it.sources[0].path).isFile } }
-        }
-    }
 
     fun open(file: File, afterOpen: ((CutEditor) -> Unit)? = null) {
         openJob?.cancel()
@@ -129,7 +122,7 @@ private class DesktopApp {
             val (opened, draft) = try {
                 withContext(Dispatchers.IO) {
                     val o = Sources.open(file, meta, videoReader, isCancelled = { job?.isActive != true }, progress = report)
-                    o to (o as? Opened.Ok)?.let { drafts.get(SourceKey(file.path, it.source.size, it.source.mtime)) }
+                    o to cuts.of(file, o)
                 }
             } catch (e: InterruptedException) {
                 screen = Screen.Home
@@ -143,9 +136,10 @@ private class DesktopApp {
                 is Opened.Ok -> {
                     val editor = CutEditor(
                         scope, meta, drafts, opened.source, opened.table, settings.value.value,
-                        onSettings = settings::update, draft = draft?.takeIf { it.sources.size == 1 },
+                        onSettings = settings::update, draft = draft,
                     )
                     screen = Screen.Editing(editor)
+                    if (draft != null && draft.sources.size > 1) cuts.restore(editor, draft) { appended?.invoke() }
                     afterOpen?.invoke(editor)
                 }
             }
@@ -195,11 +189,7 @@ private class DesktopApp {
         val saved = if (keepDraft) e.saveDraftNow() else null
         e.close()
         screen = Screen.Home
-        refreshDrafts(after = saved)
-    }
-
-    fun removeDraft(d: Drafts.Draft) {
-        refreshDrafts(scope.launch(Dispatchers.IO) { drafts.remove(d.sources[0]) })
+        cuts.refresh(after = saved)
     }
 }
 
@@ -225,7 +215,7 @@ private fun FrameWindowScope.chooseFile(title: String): File? {
 
 fun main(args: Array<String>) {
     val app = DesktopApp()
-    app.refreshDrafts()
+    app.cuts.refresh()
     args.firstOrNull()?.let { app.open(File(it)) }
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
@@ -319,16 +309,16 @@ private fun Home(app: DesktopApp, onOpen: () -> Unit) {
         }
         val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
         LazyColumn {
-            if (app.draftList.isNotEmpty()) item(key = "drafts") {
+            if (app.cuts.list.isNotEmpty()) item(key = "drafts") {
                 Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
             }
-            items(app.draftList, key = { "d:" + it.sources[0].path }) { d ->
+            items(app.cuts.list, key = { "d:" + it.sources[0].path }) { d ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).clickable { app.open(File(d.sources[0].path)) }.padding(vertical = 10.dp)) {
                         Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(dates.format(Date(d.time)), color = Color(0xFF8A96A3), fontSize = 12.sp)
                     }
-                    TextButton(onClick = { app.removeDraft(d) }) { Text("Forget") }
+                    TextButton(onClick = { app.cuts.remove(d) }) { Text("Forget") }
                 }
             }
         }
@@ -385,7 +375,7 @@ private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit)
                 val open = (app.screen as? Screen.Editing)?.editor === editor
                 // The original is in the trash: the editor on it closes.
                 if (replaced && open) app.closeEditor(keepDraft = false)
-                if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.refreshDrafts(after = editor.dropDraft())
+                if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.cuts.refresh(after = editor.dropDraft())
             }
         }, onDismiss = { saving = false })
     }

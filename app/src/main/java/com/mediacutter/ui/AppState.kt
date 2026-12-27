@@ -8,9 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.mediacutter.MediaCutterApp
 import com.mediacutter.data.UiMessage
-import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.Paths
-import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.media.CombineProbe
 import com.mediacutter.data.media.Opened
@@ -49,27 +47,9 @@ class AppState(private val app: MediaCutterApp) {
 
     /** The settings screen, over home or the editor. */
     var settingsOpen by mutableStateOf(false)
-    var drafts by mutableStateOf<List<Drafts.Draft>>(emptyList())
-        private set
+    /** The home screen's cuts in progress. */
+    val drafts = CutsInProgress(app.appScope, app.drafts, app.meta, app.messages, ::VideoFrames)
     private var openJob: Job? = null
-
-    /** Reloads the home screen's cuts in progress once [after] (a draft being written) is done. */
-    fun refreshDrafts(after: Job? = null) {
-        app.appScope.launch {
-            after?.join()
-            drafts = withContext(Dispatchers.IO) { app.drafts.all().filter { File(it.sources[0].path).isFile } }
-        }
-    }
-
-    /** Forgets a cut in progress; the message offers it back. */
-    fun removeDraft(d: Drafts.Draft) {
-        refreshDrafts(app.appScope.launch(Dispatchers.IO) { app.drafts.remove(d.sources[0]) })
-        app.messages.show(
-            UiMessage("Removed ${File(d.sources[0].path).name} from cuts in progress", actionLabel = "Undo", onAction = {
-                refreshDrafts(app.appScope.launch(Dispatchers.IO) { app.drafts.put(d) })
-            }),
-        )
-    }
 
     /** Opens [path] in the editor; a file that can't be edited says why and stays on the home screen. */
     fun open(path: String, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
@@ -112,7 +92,7 @@ class AppState(private val app: MediaCutterApp) {
                     }
                     app.appScope.launch { (screen as? Screen.Opening)?.let { screen = it.copy(name = file.name, progress = 0f, copying = false) } }
                     val o = Sources.open(file, app.meta, ::VideoFrames, isCancelled = cancelled, progress = report)
-                    o to if (copy == null) (o as? Opened.Ok)?.let { app.drafts.get(SourceKey(file.path, it.source.size, it.source.mtime)) } else null
+                    o to if (copy == null) drafts.of(file, o) else null
                 }
             } catch (e: InterruptedException) {
                 dropCopy(copy)
@@ -144,7 +124,7 @@ class AppState(private val app: MediaCutterApp) {
                     )
                     if (c != null) copies.add(c)
                     screen = Screen.Editing(editor)
-                    if (draft != null && draft.sources.size > 1) reopenAppended(editor, draft)
+                    if (draft != null && draft.sources.size > 1) drafts.restore(editor, draft) { appended?.invoke() }
                     afterOpen?.invoke()
                 }
             }
@@ -156,22 +136,6 @@ class AppState(private val app: MediaCutterApp) {
 
     private fun dropCopy(copy: File?) {
         if (copy != null) app.appScope.launch(Dispatchers.IO) { Paths.deleteCopy(app, copy) }
-    }
-
-    /** A draft with appended files: they are opened again, and the cut restored when all are unchanged. */
-    private suspend fun reopenAppended(editor: CutEditor, draft: Drafts.Draft) {
-        for (k in draft.sources.drop(1)) {
-            val f = File(k.path)
-            val o = withContext(Dispatchers.IO) {
-                if (SourceKey.of(f) != k) null else Sources.open(f, app.meta, ::VideoFrames, isCancelled = { false }) as? Opened.Ok
-            }
-            if (o == null) {
-                app.messages.show("${f.name} changed or is gone: the cut starts over")
-                return
-            }
-            editor.append(o.source, o.table)
-        }
-        editor.restore(draft)
     }
 
     /** Appends another file to the cut being edited (todo §13.1, step 6). Same kind only: videos with videos. */
@@ -298,7 +262,7 @@ class AppState(private val app: MediaCutterApp) {
         val saved = if (keepDraft) e.saveDraftNow() else null
         e.close()
         screen = Screen.Home
-        refreshDrafts(after = saved)
+        drafts.refresh(after = saved)
         if (copies.isNotEmpty()) {
             val gone = copies.toList()
             copies.clear()
