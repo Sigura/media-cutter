@@ -408,6 +408,7 @@ fun main(args: Array<String>) {
     app.scope.launch(Dispatchers.IO) {
         app.saves.purgeLeftoverParts()
         app.trash.load()
+        app.meta.prune()
     }
     // One file opens, several go to Combine, as when dropped on the window.
     app.drop(args.map(::File))
