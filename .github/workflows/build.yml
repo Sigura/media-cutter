@@ -23,12 +23,26 @@ jobs:
         run: >
           ./gradlew --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
           -PgitHash=${GITHUB_SHA::7}
-          assembleDebug testDebugUnitTest lintDebug
+          :core:test assembleDebug testDebugUnitTest lintDebug
+
+      - name: Desktop .deb (release, started once under Xvfb)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot xvfb
+          # build-deb.sh takes no Gradle flags; the user-home file overrides the 8 GB in gradle.properties.
+          mkdir -p ~/.gradle && echo "org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
+          ./build-deb.sh --ci --variant release --smoke-test
 
       - uses: actions/upload-artifact@v4
         with:
           name: media-cutter-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-cutter-deb
+          path: release/*.deb
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -38,3 +52,5 @@ jobs:
           path: |
             app/build/reports/
             app/build/test-results/
+            core/build/test-results/
+            desktop/build/compose/logs/
