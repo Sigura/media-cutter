@@ -67,25 +67,40 @@ class DesktopSaves(
 
     private fun saveVideo(r: SaveRequest, eachBlock: Boolean, onSaved: (File, Boolean) -> Unit) {
         if (!Ffmpeg.available) return messages.show("Videos need ffmpeg, which isn't installed")
-        fun write(one: SaveRequest, clips: List<Clip>): (File, (Float) -> Boolean) -> Unit = { part, progress ->
-            // A clip from a file without sound would leave the joined sound track short: then there is none.
-            val sound = one.hasSound && !one.withoutSound && one.sources.distinct().all { FfmpegVideoReader(it.path).info().hasAudio }
-            FfmpegSave(one, clips, hevc()).write(part, sound, progress)
+        fun exact(one: SaveRequest, text: String) =
+            UiMessage(text, actionLabel = "Save exact", long = true, onAction = { saveVideo(one.copy(keyframes = false), false, onSaved) })
+        suspend fun runClips(one: SaveRequest, clips: List<Clip>): Boolean {
+            var sound = false
+            val write: (File, (Float) -> Boolean) -> Unit = { part, progress ->
+                // A clip from a file without sound would leave the joined sound track short: then there is none.
+                sound = one.hasSound && !one.withoutSound && one.sources.distinct().all { FfmpegVideoReader(it.path).info().hasAudio }
+                FfmpegSave(one, clips, hevc()).write(part, sound, progress)
+            }
+            return run(one, "mp4", write, onSaved) { text, why ->
+                when {
+                    one.keyframes -> exact(one, "Couldn't save without quality loss ($why)")
+                    // ffmpeg can't decode every sound track the preview plays, or put it in an MP4.
+                    sound -> UiMessage(text, actionLabel = "Save without sound", long = true, onAction = {
+                        saveVideo(one.copy(withoutSound = true), false, onSaved)
+                    })
+                    else -> null
+                }
+            }
         }
         if (!eachBlock) {
             val clips = ExportPlan.clips(r.cut, r.tables::get, r.keyframes)
             if (clips.isEmpty()) {
                 return messages.show(
-                    if (r.cut.segments.all { it.removed }) "Everything is removed: there is nothing to save"
-                    else "No kept block reaches a keyframe: save it exact instead",
+                    if (r.cut.segments.all { it.removed }) UiMessage("Everything is removed: there is nothing to save")
+                    else exact(r, "No kept block reaches a keyframe: save it exact instead"),
                 )
             }
-            scope.launch { run(r, "mp4", write(r, clips), onSaved) }
+            scope.launch { runClips(r, clips) }
             return
         }
         eachBlock(r) { one ->
             val clips = ExportPlan.clips(one.cut, one.tables::get, one.keyframes)
-            clips.isNotEmpty() && run(one, "mp4", write(one, clips), onSaved)
+            clips.isNotEmpty() && runClips(one, clips)
         }
     }
 
@@ -146,8 +161,14 @@ class DesktopSaves(
         }
     }
 
-    /** Writes with [write] to `target.part` and renames it; true when the user cancelled. */
-    private suspend fun run(r: SaveRequest, ext: String, write: (File, (Float) -> Boolean) -> Unit, onSaved: (File, Boolean) -> Unit): Boolean {
+    /**
+     * Writes with [write] to `target.part` and renames it; true when the user cancelled. When writing fails,
+     * [retry] gets the failure text and its reason, and may give a message with another way to save.
+     */
+    private suspend fun run(
+        r: SaveRequest, ext: String, write: (File, (Float) -> Boolean) -> Unit, onSaved: (File, Boolean) -> Unit,
+        retry: (String, String) -> UiMessage? = { _, _ -> null },
+    ): Boolean {
         val src = r.sources[0]
         val target = withContext(Dispatchers.IO) {
             r.dir.mkdirs()
@@ -175,7 +196,12 @@ class DesktopSaves(
         } catch (e: IOException) {
             Log.w(TAG, "Save of ${src.path} failed", e)
             val why = e.message ?: e.javaClass.simpleName
-            messages.show(UiMessage(if (target.parentFile?.canWrite() == false) "Couldn't save ${target.name}: ${target.parent} can't be written to" else "Couldn't save ${target.name} ($why)", long = true))
+            if (target.parentFile?.canWrite() == false) {
+                messages.show(UiMessage("Couldn't save ${target.name}: ${target.parent} can't be written to", long = true))
+            } else {
+                val text = "Couldn't save ${target.name} ($why)"
+                messages.show(retry(text, why) ?: UiMessage(text, long = true))
+            }
             false
         } finally {
             running.remove(task)
