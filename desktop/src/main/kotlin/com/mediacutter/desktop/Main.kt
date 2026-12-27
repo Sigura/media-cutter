@@ -61,7 +61,10 @@ import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.media.CombineProbe
 import com.mediacutter.data.media.Probed
 import com.mediacutter.domain.Combine
+import com.mediacutter.domain.CombineAnalysis
 import com.mediacutter.domain.CombineRules
+import com.mediacutter.domain.Layout
+import com.mediacutter.ui.combine.AppendDialog
 import com.mediacutter.ui.combine.CombineScreen
 import com.mediacutter.ui.combine.CombineSession
 import com.mediacutter.data.media.Opened
@@ -160,24 +163,87 @@ private class DesktopApp {
         screen = Screen.Home
     }
 
-    /** Appends [file] to the open cut; the editor adds it to its strip and preview through [appended]. */
-    fun append(editor: CutEditor, file: File): Job =
-        scope.launch {
-            when (val o = withContext(Dispatchers.IO) { Sources.open(file, meta, videoReader, isCancelled = { false }) }) {
-                is Opened.Unsupported -> messages.show(o.message)
-                is Opened.Ok -> {
-                    editor.append(o.source, o.table)
-                    appended?.invoke()
-                }
-            }
-        }
+    /**
+     * Files *Add a file* or a drop brought, waiting in [appendChoice]: added to the cut ([addRefused]
+     * says why they can't be), or combined with the open file(s) through *Combine*.
+     */
+    class AppendChoice(
+        val editor: CutEditor,
+        val files: List<File>,
+        val opened: List<Opened>,
+        val probed: List<Probed>,
+        val analysis: CombineAnalysis,
+        val addRefused: String?,
+    )
 
-    /** Dropped files: in the editor they are added to the cut in order; elsewhere one opens and several go to *Combine*. */
+    /** Shown over the editor as a question; null when nothing is asked. */
+    var appendChoice by mutableStateOf<AppendChoice?>(null)
+        private set
+
+    /** The name of the file being read before the question; null otherwise. */
+    var appendReading by mutableStateOf<String?>(null)
+        private set
+
+    /** Reads [files], then asks how they join the open cut: added to it in order, or combined. */
+    fun append(editor: CutEditor, files: List<File>) {
+        if (files.isEmpty() || appendReading != null || appendChoice != null) return
+        scope.launch {
+            appendReading = files[0].name
+            val (opened, probed, analysis) = try {
+                withContext(Dispatchers.IO) {
+                    val opened = files.map { f ->
+                        scope.launch { appendReading = f.name }
+                        Sources.open(f, meta, videoReader, isCancelled = { false })
+                    }
+                    val probed = (editor.sources.map { it.file } + files).map { CombineProbe.probe(it, meta, videoReader, { false }) }
+                    Triple(opened, probed, Combine.analyse(probed.map { it.input }, CombineRules()))
+                }
+            } finally {
+                appendReading = null
+            }
+            if ((screen as? Screen.Editing)?.editor !== editor) return@launch
+            val refused = opened.firstNotNullOfOrNull(editor::appendRefusal)
+            if (refused != null && !analysis.sideBySide.possible && !analysis.oneAfter.possible) {
+                messages.show(refused)
+                return@launch
+            }
+            appendChoice = AppendChoice(editor, files, opened, probed, analysis, refused)
+        }
+    }
+
+    /** *Add to this cut*: the files join the cut in order; the editor adds each to its strip and preview through [appended]. */
+    fun appendToCut(ch: AppendChoice) {
+        appendChoice = null
+        if ((screen as? Screen.Editing)?.editor !== ch.editor || ch.addRefused != null) return
+        for (o in ch.opened.filterIsInstance<Opened.Ok>()) {
+            ch.editor.append(o.source, o.table)
+            appended?.invoke()
+        }
+    }
+
+    /** The open file(s) and the new ones go to *Combine* with [layout]; the cut stays as a draft. */
+    fun appendCombined(ch: AppendChoice, layout: Layout) {
+        appendChoice = null
+        if ((screen as? Screen.Editing)?.editor !== ch.editor) return
+        closeEditor()
+        val s = CombineSession(ch.probed.size)
+        screen = Screen.Combining(s)
+        openJob = scope.launch {
+            prepare(s, ch.probed, ch.analysis)
+            s.choose(layout)
+        }
+    }
+
+    fun dismissAppend() {
+        appendChoice = null
+    }
+
+    /** Dropped files: in the editor they are added to the cut or combined with it, as asked; elsewhere one opens and several go to *Combine*. */
     fun drop(files: List<File>) {
         val editor = (screen as? Screen.Editing)?.editor
         when {
             files.isEmpty() -> return
-            editor != null -> appendAll(editor, files)
+            editor != null -> append(editor, files)
             files.size == 1 -> open(files[0])
             else -> combine(files)
         }
@@ -207,14 +273,18 @@ private class DesktopApp {
             } catch (e: InterruptedException) {
                 return@launch
             }
-            s.hevcSupported = withContext(Dispatchers.IO) { "libx265" in Ffmpeg.encoders }
-            s.chooseHevc(settings.value.value.hevc)
-            s.onHevc = { on -> settings.update { it.copy(hevc = on) } }
-            s.chooseLossyGif(settings.value.value.lossyGif)
-            s.onLossyGif = { on -> settings.update { it.copy(lossyGif = on) } }
-            s.dir = combineDir(probed[0])
-            s.ready(probed, withContext(Dispatchers.IO) { Combine.analyse(probed.map { it.input }, CombineRules()) })
+            prepare(s, probed, withContext(Dispatchers.IO) { Combine.analyse(probed.map { it.input }, CombineRules()) })
         }
+    }
+
+    private suspend fun prepare(s: CombineSession, probed: List<Probed>, analysis: CombineAnalysis) {
+        s.hevcSupported = withContext(Dispatchers.IO) { "libx265" in Ffmpeg.encoders }
+        s.chooseHevc(settings.value.value.hevc)
+        s.onHevc = { on -> settings.update { it.copy(hevc = on) } }
+        s.chooseLossyGif(settings.value.value.lossyGif)
+        s.onLossyGif = { on -> settings.update { it.copy(lossyGif = on) } }
+        s.dir = combineDir(probed[0])
+        s.ready(probed, analysis)
     }
 
     private fun combineDir(first: Probed) = first.file.absoluteFile.parentFile ?: File("/")
@@ -253,19 +323,11 @@ private class DesktopApp {
         screen = Screen.Home
     }
 
-    private fun appendAll(editor: CutEditor, files: List<File>) {
-        scope.launch {
-            for (f in files) {
-                if ((screen as? Screen.Editing)?.editor !== editor) break
-                append(editor, f).join()
-            }
-        }
-    }
-
     var appended: (() -> Unit)? = null
 
     fun closeEditor(keepDraft: Boolean = true) {
         val e = (screen as? Screen.Editing)?.editor ?: return
+        appendChoice = null
         val saved = if (keepDraft) e.saveDraftNow() else null
         e.close()
         screen = Screen.Home
@@ -371,7 +433,7 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
                 onCombine = { chooseFiles("Choose the files to combine").takeIf { it.size > 1 }?.let(app::combine) },
             )
             is Screen.Opening -> Opening(app, s)
-            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add a file")?.let { app.append(s.editor, it) } })
+            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add a file")?.let { app.append(s.editor, listOf(it)) } })
             is Screen.Combining -> {
                 val c = s.session
                 CombineScreen(
@@ -394,12 +456,16 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
             SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.settingsOpen = false }
         }
         if (dragging) {
-            val text = if (app.screen is Screen.Editing) "Drop to add to the cut" else "Drop one file to open it, several to combine them"
+            val text = if (app.screen is Screen.Editing) "Drop to add to the cut or combine" else "Drop one file to open it, several to combine them"
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).border(3.dp, Color(0xFF80CBC4)), contentAlignment = Alignment.Center) {
                 Text(text, color = Color.White, fontSize = 20.sp)
             }
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)) {
+            app.appendReading?.let { name ->
+                Text("Reading $name…", color = Color.White, modifier = Modifier.padding(horizontal = 16.dp))
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp))
+            }
             SnackbarHost(snackbar)
             SaveProgress(app.saves.running)
         }
@@ -488,6 +554,14 @@ private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit)
                 if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.cuts.refresh(after = editor.dropDraft())
             }
         }, onDismiss = { saving = false })
+    }
+    app.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
+        AppendDialog(
+            ch.files.singleOrNull()?.name ?: "${ch.files.size} files", ch.analysis, ch.addRefused,
+            onAdd = { app.appendToCut(ch) },
+            onCombine = { app.appendCombined(ch, it) },
+            onDismiss = app::dismissAppend,
+        )
     }
     CompositionLocalProvider(LocalThumbs provides thumbs) {
         CutScreen(

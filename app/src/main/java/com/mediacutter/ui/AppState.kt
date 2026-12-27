@@ -194,15 +194,7 @@ class AppState(private val app: MediaCutterApp) {
                 dropCopy(c)
                 return@launch
             }
-            val first = editor.sources.first()
-            val refused = when {
-                o is Opened.Unsupported -> o.message
-                o is Opened.Ok && (o.source is Source.Video) != editor.isVideo ->
-                    "Only videos can be joined with videos, and animations with animations"
-                o is Opened.Ok && first is Source.Animated && (o.source as Source.Animated).info.kind != first.info.kind ->
-                    "An animation can only be joined with one of the same format"
-                else -> null
-            }
+            val refused = editor.appendRefusal(o)
             if (refused != null && !analysis.sideBySide.possible && !analysis.oneAfter.possible) {
                 dropCopy(c)
                 app.messages.show(refused)
