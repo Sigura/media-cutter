@@ -116,7 +116,16 @@ private class DesktopApp {
     val drafts: Drafts = PropertiesDrafts(File(Dirs.data, "drafts"))
     val settings = DesktopSettings()
     val messages = Messages()
-    val saves = DesktopSaves(scope, messages, DesktopTrash.home(), File(Dirs.data, "saving"), hevc = { settings.value.value.hevc })
+    val trash = DesktopTrash.home()
+    val saves = DesktopSaves(scope, messages, trash, File(Dirs.data, "saving"), hevc = { settings.value.value.hevc })
+
+    /** Puts a replaced original back from the trash. */
+    fun restore(t: DesktopTrash.Ticket) {
+        scope.launch {
+            val back = withContext(Dispatchers.IO) { trash.restore(t) }
+            messages.show(if (back != null) "Restored ${back.name}" else "Couldn't restore ${t.original.name}")
+        }
+    }
 
     /** Closing was asked for while a save runs: the question is shown. */
     var closeAsked by mutableStateOf(false)
@@ -396,7 +405,10 @@ private fun FrameWindowScope.chooseFiles(title: String): List<File> {
 fun main(args: Array<String>) {
     val app = DesktopApp()
     app.cuts.refresh()
-    app.scope.launch(Dispatchers.IO) { app.saves.purgeLeftoverParts() }
+    app.scope.launch(Dispatchers.IO) {
+        app.saves.purgeLeftoverParts()
+        app.trash.load()
+    }
     // One file opens, several go to Combine, as when dropped on the window.
     app.drop(args.map(::File))
     application {
@@ -522,6 +534,7 @@ private fun Home(app: DesktopApp, onOpen: () -> Unit, onCombine: () -> Unit) {
             OutlinedButton(onClick = { app.settingsOpen = true }) { Text("Settings") }
         }
         val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }
+        val trashed by app.trash.items.collectAsState()
         LazyColumn {
             if (app.cuts.list.isNotEmpty()) item(key = "drafts") {
                 Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
@@ -530,9 +543,27 @@ private fun Home(app: DesktopApp, onOpen: () -> Unit, onCombine: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).clickable { app.open(File(d.sources[0].path)) }.padding(vertical = 10.dp)) {
                         Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(dates.format(Date(d.time)), color = Color(0xFF8A96A3), fontSize = 12.sp)
+                        Text(
+                            File(d.sources[0].path).parent.orEmpty() + " · " + dates.format(Date(d.time)),
+                            color = Color(0xFF8A96A3), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     TextButton(onClick = { app.cuts.remove(d) }) { Text("Forget") }
+                }
+            }
+            if (trashed.isNotEmpty()) item(key = "trash") {
+                Text("Replaced originals (in the trash)", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp))
+            }
+            items(trashed, key = { "t:" + it.trashed.path }) { t ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.original.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            t.original.parent.orEmpty() + " · replaced " + dates.format(Date(t.time)),
+                            color = Color(0xFF8A96A3), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(onClick = { app.restore(t) }) { Text("Restore") }
                 }
             }
         }

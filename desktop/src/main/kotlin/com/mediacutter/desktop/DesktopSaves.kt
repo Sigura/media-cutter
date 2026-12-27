@@ -333,7 +333,7 @@ class DesktopSaves(
                     scope.launch(Dispatchers.IO) {
                         // The result keeps its cut name, the original gets its own back.
                         if (final != target) final.renameTo(target)
-                        if (!trash.restore(ticket)) messages.show("Couldn't restore ${src.name}")
+                        if (trash.restore(ticket) == null) messages.show("Couldn't restore ${src.name}")
                     }
                 },
             ),
