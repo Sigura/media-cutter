@@ -44,6 +44,36 @@ object Ffmpeg {
         return out
     }
 
+    /**
+     * Runs an ffmpeg [cmd] that has `-progress pipe:1`; its `out_time_us` moves [progress] (0..1,
+     * true to cancel) on from [doneUs] of [totalUs]. Throws InterruptedException when cancelled.
+     */
+    fun runWithProgress(cmd: List<String>, doneUs: Long, totalUs: Long, progress: (Float) -> Boolean) {
+        val p = start(cmd)
+        val err = Drain(p.errorStream)
+        var cancelled = false
+        try {
+            p.inputStream.bufferedReader().useLines { lines ->
+                for (l in lines) {
+                    val us = l.removePrefix("out_time_us=").takeIf { it != l }?.toLongOrNull() ?: continue
+                    if (progress(((doneUs + us).toFloat() / totalUs.coerceAtLeast(1)).coerceIn(0f, 1f))) {
+                        cancelled = true
+                        break
+                    }
+                }
+            }
+            if (!cancelled) p.waitFor()
+        } finally {
+            p.destroy()
+        }
+        if (cancelled) throw InterruptedException()
+        if (p.waitFor() != 0) throw IOException("ffmpeg failed: ${err.tail()}")
+    }
+
+    /** The video encoder arguments: HEVC when asked and this ffmpeg has it, else H.264. */
+    fun videoCodec(hevc: Boolean): List<String> =
+        if (hevc && "libx265" in encoders) listOf("-c:v", "libx265", "-tag:v", "hvc1") else listOf("-c:v", "libx264")
+
     /** `key=value` lines of ffprobe's flat output, the values unquoted. */
     fun flat(text: String): Map<String, String> = text.lines().mapNotNull { l ->
         val i = l.indexOf('=')

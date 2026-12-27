@@ -58,6 +58,12 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.mediacutter.data.Messages
 import com.mediacutter.data.fs.Drafts
+import com.mediacutter.data.media.CombineProbe
+import com.mediacutter.data.media.Probed
+import com.mediacutter.domain.Combine
+import com.mediacutter.domain.CombineRules
+import com.mediacutter.ui.combine.CombineScreen
+import com.mediacutter.ui.combine.CombineSession
 import com.mediacutter.data.media.Opened
 import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
@@ -91,6 +97,7 @@ private sealed interface Screen {
     data object Home : Screen
     data class Opening(val name: String, val progress: Float = 0f) : Screen
     class Editing(val editor: CutEditor) : Screen
+    class Combining(val session: CombineSession) : Screen
 }
 
 /** The desktop app: the Android app's editor on videos (through ffmpeg) and animated GIF, WebP and APNG files. */
@@ -112,6 +119,8 @@ private class DesktopApp {
 
     fun open(file: File, afterOpen: ((CutEditor) -> Unit)? = null) {
         openJob?.cancel()
+        closeEditor()
+        closeCombine()
         screen = Screen.Opening(file.name)
         openJob = scope.launch {
             val job = coroutineContext[Job]
@@ -163,14 +172,85 @@ private class DesktopApp {
             }
         }
 
-    /**
-     * Dropped files: in the editor they are added to the cut in order; elsewhere the first opens and
-     * the rest are added to it.
-     */
+    /** Dropped files: in the editor they are added to the cut in order; elsewhere one opens and several go to *Combine*. */
     fun drop(files: List<File>) {
-        if (files.isEmpty()) return
         val editor = (screen as? Screen.Editing)?.editor
-        if (editor != null) appendAll(editor, files) else open(files[0]) { appendAll(it, files.drop(1)) }
+        when {
+            files.isEmpty() -> return
+            editor != null -> appendAll(editor, files)
+            files.size == 1 -> open(files[0])
+            else -> combine(files)
+        }
+    }
+
+    /** Several files: each is probed in order, then *Combine* shows what can be done with them. */
+    fun combine(files: List<File>) {
+        openJob?.cancel()
+        closeEditor()
+        closeCombine()
+        val s = CombineSession(files.size)
+        screen = Screen.Combining(s)
+        openJob = scope.launch {
+            val job = coroutineContext[Job]
+            val cancelled = { job?.isActive != true }
+            val probed = ArrayList<Probed>()
+            try {
+                for ((k, f) in files.withIndex()) {
+                    s.reading = k
+                    s.readingProgress = 0f
+                    probed.add(
+                        withContext(Dispatchers.IO) {
+                            CombineProbe.probe(f, meta, videoReader, cancelled) { p -> scope.launch { s.readingProgress = p } }
+                        },
+                    )
+                }
+            } catch (e: InterruptedException) {
+                return@launch
+            }
+            s.hevcSupported = withContext(Dispatchers.IO) { "libx265" in Ffmpeg.encoders }
+            s.chooseHevc(settings.value.value.hevc)
+            s.onHevc = { on -> settings.update { it.copy(hevc = on) } }
+            s.chooseLossyGif(settings.value.value.lossyGif)
+            s.onLossyGif = { on -> settings.update { it.copy(lossyGif = on) } }
+            s.dir = combineDir(probed[0])
+            s.ready(probed, withContext(Dispatchers.IO) { Combine.analyse(probed.map { it.input }, CombineRules()) })
+        }
+    }
+
+    private fun combineDir(first: Probed) = first.file.absoluteFile.parentFile ?: File("/")
+
+    /** Writes [s]'s chosen plan; the result opens in the editor when *Combine* still shows it. */
+    fun startCombine(s: CombineSession) {
+        val job = s.job() ?: return
+        saves.combine(job) { f -> if ((screen as? Screen.Combining)?.session === s) open(f) }
+    }
+
+    /** Removals, moves and height changes run one after another, each on the list the one before left. */
+    private var changing: Job? = null
+
+    fun changeCombine(s: CombineSession, change: (List<Probed>) -> List<Probed>) {
+        val previous = changing
+        changing = scope.launch {
+            previous?.join()
+            val after = change(s.inputs)
+            val a = withContext(Dispatchers.IO) { Combine.analyse(after.map { it.input }, CombineRules(rowHeight = s.rowHeight)) }
+            if (after.isNotEmpty()) s.dir = combineDir(after[0])
+            s.changed(after, a)
+        }
+    }
+
+    fun moveInCombine(s: CombineSession, from: Int, to: Int) {
+        val moved = s.inputs.getOrNull(from) ?: return
+        changeCombine(s) { before ->
+            val rest = before.filter { it !== moved }
+            if (rest.size == before.size) before else rest.toMutableList().apply { add(to.coerceIn(0, size), moved) }
+        }
+    }
+
+    fun closeCombine() {
+        if (screen !is Screen.Combining) return
+        openJob?.cancel()
+        screen = Screen.Home
     }
 
     private fun appendAll(editor: CutEditor, files: List<File>) {
@@ -213,10 +293,20 @@ private fun FrameWindowScope.chooseFile(title: String): File? {
     return File(d.directory, name)
 }
 
+/** The system's file chooser with several files picked; empty when cancelled. */
+private fun FrameWindowScope.chooseFiles(title: String): List<File> {
+    val d = FileDialog(window, title, FileDialog.LOAD)
+    d.isMultipleMode = true
+    d.setFilenameFilter { _, name -> name.substringAfterLast('.', "").lowercase() in OPENABLE }
+    d.isVisible = true
+    return d.files.toList()
+}
+
 fun main(args: Array<String>) {
     val app = DesktopApp()
     app.cuts.refresh()
-    args.firstOrNull()?.let { app.open(File(it)) }
+    // One file opens, several go to Combine, as when dropped on the window.
+    app.drop(args.map(::File))
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
         val title = (app.screen as? Screen.Editing)?.editor?.sources?.firstOrNull()?.file?.name?.let { "$it — Media Cutter" } ?: "Media Cutter"
@@ -275,9 +365,28 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
             .dragAndDropTarget(shouldStartDragAndDrop = { (it.dragData() as? DragData.FilesList) != null }, target = drop),
     ) {
         when (val s = app.screen) {
-            Screen.Home -> Home(app, onOpen = { chooseFile("Open a video or animation")?.let(app::open) })
+            Screen.Home -> Home(
+                app,
+                onOpen = { chooseFile("Open a video or animation")?.let(app::open) },
+                onCombine = { chooseFiles("Choose the files to combine").takeIf { it.size > 1 }?.let(app::combine) },
+            )
             is Screen.Opening -> Opening(app, s)
             is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add a file")?.let { app.append(s.editor, it) } })
+            is Screen.Combining -> {
+                val c = s.session
+                CombineScreen(
+                    c, app.saves.running,
+                    onStart = { app.startCombine(c) },
+                    onOpen = app::open,
+                    onRemove = { i -> c.inputs.getOrNull(i)?.let { gone -> app.changeCombine(c) { l -> l.filter { it !== gone } } } },
+                    onMove = { from, to -> app.moveInCombine(c, from, to) },
+                    onHeight = { h ->
+                        c.rowHeight = h
+                        app.changeCombine(c) { it }
+                    },
+                    onClose = app::closeCombine,
+                )
+            }
         }
         if (app.settingsOpen) {
             val editor = (app.screen as? Screen.Editing)?.editor
@@ -285,7 +394,7 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
             SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.settingsOpen = false }
         }
         if (dragging) {
-            val text = if (app.screen is Screen.Editing) "Drop to add to the cut" else "Drop to open"
+            val text = if (app.screen is Screen.Editing) "Drop to add to the cut" else "Drop one file to open it, several to combine them"
             Box(Modifier.fillMaxSize().background(Color(0x99000000)).border(3.dp, Color(0xFF80CBC4)), contentAlignment = Alignment.Center) {
                 Text(text, color = Color.White, fontSize = 20.sp)
             }
@@ -298,13 +407,14 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
 }
 
 @Composable
-private fun Home(app: DesktopApp, onOpen: () -> Unit) {
+private fun Home(app: DesktopApp, onOpen: () -> Unit, onCombine: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Media Cutter", color = Color.White, fontSize = 24.sp)
-        Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it. Open a file here or drop it on the window.", color = Color(0xFFB0BAC5))
+        Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it. Open a file here or drop it on the window; drop several to combine them side by side or one after another.", color = Color(0xFFB0BAC5))
         if (!Ffmpeg.available) Text("Videos need ffmpeg: install the ffmpeg package to edit them.", color = Color(0xFFFFCC80))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onOpen) { Text("Open a file") }
+            OutlinedButton(onClick = onCombine) { Text("Combine files") }
             OutlinedButton(onClick = { app.settingsOpen = true }) { Text("Settings") }
         }
         val dates = remember { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT) }

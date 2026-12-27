@@ -4,7 +4,6 @@ import com.mediacutter.data.save.SaveRequest
 import com.mediacutter.domain.Clip
 import com.mediacutter.domain.ExportPlan
 import java.io.File
-import java.io.IOException
 
 /**
  * Writes the clips of a video cut to [part] (MP4) with ffmpeg. Exact: each clip decoded from its
@@ -13,7 +12,7 @@ import java.io.IOException
  * then the copies joined. [progress] gets 0..1 and returns true to cancel. Blocking.
  */
 class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, private val hevc: Boolean) {
-    private val totalUs = ExportPlan.durationUs(clips).coerceAtLeast(1)
+    private val totalUs = ExportPlan.durationUs(clips)
 
     fun write(part: File, sound: Boolean, progress: (Float) -> Boolean) {
         if (r.keyframes) copy(part, sound, progress) else encode(part, sound, progress)
@@ -39,7 +38,7 @@ class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, priv
             append("concat=n=${clips.size}:v=1:a=${if (sound) 1 else 0}[v]")
             if (sound) append("[a]")
         }
-        val codec = if (hevc && "libx265" in Ffmpeg.encoders) listOf("-c:v", "libx265", "-tag:v", "hvc1") else listOf("-c:v", "libx264")
+        val codec = Ffmpeg.videoCodec(hevc)
         val rate = r.videoBitrate?.let { listOf("-b:v", "$it", "-maxrate", "${it * 3 / 2}", "-bufsize", "${it * 2}") } ?: listOf("-crf", "20")
         val cmd = listOf(Ffmpeg.ffmpeg!!, "-hide_banner", "-v", "error", "-nostdin", "-y", "-progress", "pipe:1") + inputs +
             listOf("-filter_complex", graph, "-map", "[v]") + (if (sound) listOf("-map", "[a]", "-c:a", "aac", "-b:a", "192k") else emptyList()) +
@@ -78,28 +77,7 @@ class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, priv
         }
     }
 
-    /** Runs one ffmpeg; its `-progress` output moves [progress] on from [doneUs] of the whole. */
-    private fun run(cmd: List<String>, doneUs: Long, progress: (Float) -> Boolean) {
-        val p = Ffmpeg.start(cmd)
-        val err = Drain(p.errorStream)
-        var cancelled = false
-        try {
-            p.inputStream.bufferedReader().useLines { lines ->
-                for (l in lines) {
-                    val us = l.removePrefix("out_time_us=").takeIf { it != l }?.toLongOrNull() ?: continue
-                    if (progress(((doneUs + us).toFloat() / totalUs).coerceIn(0f, 1f))) {
-                        cancelled = true
-                        break
-                    }
-                }
-            }
-            if (!cancelled) p.waitFor()
-        } finally {
-            p.destroy()
-        }
-        if (cancelled) throw InterruptedException()
-        if (p.waitFor() != 0) throw IOException("ffmpeg failed: ${err.tail()}")
-    }
+    private fun run(cmd: List<String>, doneUs: Long, progress: (Float) -> Boolean) = Ffmpeg.runWithProgress(cmd, doneUs, totalUs, progress)
 
     /** The picture size of [file], turned upright. */
     private fun displaySize(file: File): Pair<Int, Int> {

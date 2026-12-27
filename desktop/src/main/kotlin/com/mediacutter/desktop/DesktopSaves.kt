@@ -1,5 +1,9 @@
 package com.mediacutter.desktop
 
+import com.mediacutter.data.save.CombineJob
+import com.mediacutter.data.save.writeCombinedGif
+import com.mediacutter.desktop.video.writeCombinedVideo
+import com.mediacutter.domain.CombineKind
 import androidx.compose.runtime.mutableStateListOf
 import com.mediacutter.data.Messages
 import com.mediacutter.data.UiMessage
@@ -94,6 +98,51 @@ class DesktopSaves(
         scope.launch {
             for ((k, s) in kept.withIndex()) {
                 if (each(r.copy(cut = Cut(listOf(s)), replaceOriginal = false, part = SavePart(k + 1, digits)))) break
+            }
+        }
+    }
+
+    /** Writes a *Combine* plan to its target (over an earlier result of the same files); [onSaved] gets the file. */
+    fun combine(job: CombineJob, onSaved: (File) -> Unit) {
+        scope.launch {
+            val target = job.target
+            val part = File(target.path + ".part")
+            val stop = AtomicBoolean(false)
+            val task = SaveTask(target.name) { stop.set(true) }
+            running.add(task)
+            val progress = { f: Float ->
+                task.progress = f
+                stop.get()
+            }
+            val done = try {
+                withContext(Dispatchers.IO) {
+                    target.parentFile?.mkdirs()
+                    if (job.inputs[0].input.kind == CombineKind.GIF) {
+                        writeCombinedGif(job, part, WriteProgress { k, total -> progress(k / total.toFloat()) })
+                    } else {
+                        writeCombinedVideo(job, part, progress)
+                    }
+                }
+                true
+            } catch (e: InterruptedException) {
+                false
+            } catch (e: IOException) {
+                Log.w(TAG, "Combine to ${target.path} failed", e)
+                messages.show(UiMessage("Couldn't save ${target.name} (${e.message ?: e.javaClass.simpleName})", long = true))
+                false
+            } finally {
+                running.remove(task)
+            }
+            when {
+                !done -> withContext(Dispatchers.IO) { part.delete() }
+                !withContext(Dispatchers.IO) { part.renameTo(target) } -> {
+                    withContext(Dispatchers.IO) { part.delete() }
+                    messages.show(UiMessage("Couldn't write ${target.name}", long = true))
+                }
+                else -> {
+                    messages.show(UiMessage("Saved ${target.name}", long = true))
+                    onSaved(target)
+                }
             }
         }
     }
