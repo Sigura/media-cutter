@@ -1,6 +1,16 @@
 package com.mediacutter.desktop
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.border
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragData
+import androidx.compose.ui.draganddrop.dragData
+import java.net.URI
+import java.net.URISyntaxException
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -107,7 +117,7 @@ private class DesktopApp {
         }
     }
 
-    fun open(file: File) {
+    fun open(file: File, afterOpen: ((CutEditor) -> Unit)? = null) {
         openJob?.cancel()
         screen = Screen.Opening(file.name)
         openJob = scope.launch {
@@ -136,6 +146,7 @@ private class DesktopApp {
                         onSettings = settings::update, draft = draft?.takeIf { it.sources.size == 1 },
                     )
                     screen = Screen.Editing(editor)
+                    afterOpen?.invoke(editor)
                 }
             }
         }
@@ -147,7 +158,7 @@ private class DesktopApp {
     }
 
     /** Appends [file] to the open cut; the editor adds it to its strip and preview through [appended]. */
-    fun append(editor: CutEditor, file: File) {
+    fun append(editor: CutEditor, file: File): Job =
         scope.launch {
             when (val o = withContext(Dispatchers.IO) { Sources.open(file, meta, videoReader, isCancelled = { false }) }) {
                 is Opened.Unsupported -> messages.show(o.message)
@@ -155,6 +166,24 @@ private class DesktopApp {
                     editor.append(o.source, o.table)
                     appended?.invoke()
                 }
+            }
+        }
+
+    /**
+     * Dropped files: in the editor they are added to the cut in order; elsewhere the first opens and
+     * the rest are added to it.
+     */
+    fun drop(files: List<File>) {
+        if (files.isEmpty()) return
+        val editor = (screen as? Screen.Editing)?.editor
+        if (editor != null) appendAll(editor, files) else open(files[0]) { appendAll(it, files.drop(1)) }
+    }
+
+    private fun appendAll(editor: CutEditor, files: List<File>) {
+        scope.launch {
+            for (f in files) {
+                if ((screen as? Screen.Editing)?.editor !== editor) break
+                append(editor, f).join()
             }
         }
     }
@@ -175,6 +204,15 @@ private class DesktopApp {
 }
 
 private val OPENABLE = setOf("gif", "webp", "png", "apng", "mp4", "m4v", "mov", "mkv", "webm", "avi", "3gp", "ts", "mts", "m2ts", "mpg", "mpeg", "wmv", "flv")
+
+/** A dropped file's `file:` URI as a file; null for anything else. */
+private fun fileOf(uri: String): File? = try {
+    File(URI(uri))
+} catch (e: URISyntaxException) {
+    null
+} catch (e: IllegalArgumentException) {
+    null
+}
 
 /** The system's file chooser; null when cancelled. */
 private fun FrameWindowScope.chooseFile(title: String): File? {
@@ -205,6 +243,7 @@ fun main(args: Array<String>) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun FrameWindowScope.Root(app: DesktopApp) {
     val snackbar = remember { SnackbarHostState() }
@@ -216,7 +255,35 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
             }
         }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    var dragging by remember { mutableStateOf(false) }
+    val drop = remember {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) {
+                dragging = true
+            }
+
+            override fun onExited(event: DragAndDropEvent) {
+                dragging = false
+            }
+
+            override fun onEnded(event: DragAndDropEvent) {
+                dragging = false
+            }
+
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                dragging = false
+                val files = (event.dragData() as? DragData.FilesList)?.readFiles()
+                    ?.mapNotNull(::fileOf)?.filter { it.isFile }.orEmpty()
+                if (files.isEmpty()) return false
+                app.drop(files)
+                return true
+            }
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            .dragAndDropTarget(shouldStartDragAndDrop = { (it.dragData() as? DragData.FilesList) != null }, target = drop),
+    ) {
         when (val s = app.screen) {
             Screen.Home -> Home(app, onOpen = { chooseFile("Open a video or animation")?.let(app::open) })
             is Screen.Opening -> Opening(app, s)
@@ -226,6 +293,12 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
             val editor = (app.screen as? Screen.Editing)?.editor
             val settings by app.settings.value.collectAsState()
             SettingsScreen(settings, editor?.let { it::updateSettings } ?: app.settings::update, editor) { app.settingsOpen = false }
+        }
+        if (dragging) {
+            val text = if (app.screen is Screen.Editing) "Drop to add to the cut" else "Drop to open"
+            Box(Modifier.fillMaxSize().background(Color(0x99000000)).border(3.dp, Color(0xFF80CBC4)), contentAlignment = Alignment.Center) {
+                Text(text, color = Color.White, fontSize = 20.sp)
+            }
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp)) {
             SnackbarHost(snackbar)
@@ -238,7 +311,7 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
 private fun Home(app: DesktopApp, onOpen: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Media Cutter", color = Color.White, fontSize = 24.sp)
-        Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it.", color = Color(0xFFB0BAC5))
+        Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it. Open a file here or drop it on the window.", color = Color(0xFFB0BAC5))
         if (!Ffmpeg.available) Text("Videos need ffmpeg: install the ffmpeg package to edit them.", color = Color(0xFFFFCC80))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = onOpen) { Text("Open a file") }
