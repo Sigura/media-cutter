@@ -8,7 +8,8 @@ import java.util.concurrent.TimeUnit
 
 /** The ffmpeg and ffprobe programs on the PATH; videos need both. */
 object Ffmpeg {
-    private fun find(name: String): String? = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
+    /** The program [name] on the PATH, or null. */
+    internal fun find(name: String): String? = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
         .map { File(it, name) }.firstOrNull { it.isFile && it.canExecute() }?.path
 
     val ffmpeg: String? = find("ffmpeg")

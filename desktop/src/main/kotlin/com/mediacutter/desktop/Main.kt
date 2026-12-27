@@ -148,6 +148,22 @@ private class DesktopApp {
         if (e == null) exit() else scope.launch { e.saveDraftNow().join(); exit() }
     }
 
+    /**
+     * Keeps the computer from sleeping or going idle while a save runs, through systemd's inhibitor
+     * (where there is one); null when it can't. The inhibitor holds for as long as `cat` reads this
+     * process's pipe, so it ends with the process even when it is killed.
+     */
+    fun inhibitSleep(): Process? {
+        val inhibit = Ffmpeg.find("systemd-inhibit") ?: return null
+        return try {
+            ProcessBuilder(inhibit, "--what=idle:sleep", "--who=Media Cutter", "--why=Saving a cut", "--mode=block", "cat")
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+        } catch (e: IOException) {
+            Log.w(TAG, "Can't keep the computer awake during the save", e)
+            null
+        }
+    }
+
     /** Closes once no save runs; with [stop], after cancelling them. */
     fun quitAfterSaves(stop: Boolean, exit: () -> Unit) {
         closeAsked = false
@@ -567,7 +583,17 @@ fun main(args: Array<String>) {
     app.drop(args.map(::File))
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
-        val title = (app.screen as? Screen.Editing)?.editor?.sources?.firstOrNull()?.file?.name?.let { "$it — Media Cutter" } ?: "Media Cutter"
+        // The title shows a save's progress, as Android's notification does, also while the window is minimised.
+        val task = app.saves.running.firstOrNull()
+        val title = task?.let { t ->
+            "Saving ${t.name}" + t.progress?.let { " ${(it * 100).toInt()} %" }.orEmpty() +
+                (if (app.saves.running.size > 1) " and ${app.saves.running.size - 1} more" else "") + " — Media Cutter"
+        } ?: (app.screen as? Screen.Editing)?.editor?.sources?.firstOrNull()?.file?.name?.let { "$it — Media Cutter" } ?: "Media Cutter"
+        val busy = app.saves.busy
+        DisposableEffect(busy) {
+            val inhibitor = if (busy) app.inhibitSleep() else null
+            onDispose { inhibitor?.destroy() }
+        }
         Window(
             onCloseRequest = { if (app.saves.busy) app.closeAsked = true else app.quit(::exitApplication) },
             state = state,
