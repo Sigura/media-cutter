@@ -27,8 +27,9 @@ import java.util.concurrent.TimeUnit
 import javax.swing.SwingUtilities
 
 /**
- * The preview's [VideoPlayer] on the desktop, picture only: a paused seek decodes the one frame
- * with ffmpeg; playing reads ffmpeg's frames from the position on and shows each at its time.
+ * The preview's [VideoPlayer] on the desktop: a paused seek decodes the one frame with ffmpeg;
+ * playing reads ffmpeg's frames from the position on and shows each when the sound ([AudioOut])
+ * reaches its time, or by the wall clock when there is no sound.
  * At the end of a file it goes on with the next one, as a playlist does. Positions are ms from the
  * file's first frame, as in the frame tables.
  */
@@ -38,6 +39,10 @@ class FfmpegPlayer(
     private val table: (Int) -> FrameTable,
     /** The picture size of source i, turned upright. */
     private val size: (Int) -> Pair<Int, Int>,
+    /** Source i has a sound track. */
+    private val hasSound: (Int) -> Boolean,
+    /** Where the sound plays; null plays the picture alone. */
+    private val sink: () -> PcmSink? = PcmSink::open,
 ) : VideoPlayer {
     private val files = files.toMutableList()
     private var frame by mutableStateOf<ImageBitmap?>(null)
@@ -157,9 +162,10 @@ class FfmpegPlayer(
             }
             val base = table(s).baseUs
             val input = DataInputStream(p.inputStream.buffered(1 shl 22))
+            val sound = if (hasSound(s)) startSound(files[s], fromUs) else null
+            // Without sound (or once it ends) the picture keeps time by the wall clock from the frame then on screen.
             var clock0 = 0L
-            var pts0 = 0L
-            var first = true
+            var pts0 = Long.MIN_VALUE
             try {
                 while (gen == generation) {
                     val bytes = ByteArray(w * h * 4)
@@ -169,18 +175,28 @@ class FfmpegPlayer(
                         break
                     }
                     val t = pts.poll(10, TimeUnit.SECONDS) ?: break
-                    if (first) {
-                        clock0 = System.nanoTime()
-                        pts0 = t
-                        first = false
-                    } else {
-                        val waitNs = (t - pts0) * 1000 - (System.nanoTime() - clock0)
-                        if (waitNs > 0) Thread.sleep(waitNs / 1_000_000, (waitNs % 1_000_000).toInt())
+                    var late = false
+                    while (gen == generation) {
+                        val a = sound?.clockUs()
+                        val aheadUs = if (a != null) {
+                            pts0 = Long.MIN_VALUE
+                            t - a
+                        } else {
+                            if (pts0 == Long.MIN_VALUE) {
+                                clock0 = System.nanoTime()
+                                pts0 = t
+                            }
+                            t - pts0 - (System.nanoTime() - clock0) / 1000
+                        }
+                        // A picture a tenth of a second behind the sound is skipped, so the picture catches up.
+                        late = a != null && aheadUs < -100_000
+                        if (aheadUs <= 0) break
+                        Thread.sleep(minOf(aheadUs / 1000, 20).coerceAtLeast(1))
                     }
                     if (gen != generation) break
-                    frame = Image.makeRaster(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, w * 4).toComposeImageBitmap()
                     source = s
                     positionMs = (t - base) / 1000
+                    if (!late) frame = Image.makeRaster(ImageInfo(w, h, ColorType.BGRA_8888, ColorAlphaType.OPAQUE), bytes, w * 4).toComposeImageBitmap()
                 }
             } catch (e: IOException) {
                 Log.w(TAG, "Playback of ${files[s].path} stopped: ${err.tail()}", e)
@@ -189,6 +205,7 @@ class FfmpegPlayer(
                 return
             } finally {
                 p.destroy()
+                sound?.close()
             }
             if (gen != generation) return
             if (s + 1 >= files.size) {
@@ -197,6 +214,18 @@ class FfmpegPlayer(
             }
             s++
             fromUs = table(s).baseUs - 500
+        }
+    }
+
+    /** The sound from [fromUs]; null plays the picture alone (no output, or ffmpeg can't start). */
+    private fun startSound(file: File, fromUs: Long): AudioOut? {
+        val out = sink() ?: return null
+        return try {
+            AudioOut(file, fromUs, out)
+        } catch (e: IOException) {
+            Log.w(TAG, "Sound of ${file.path} can't start", e)
+            out.close()
+            null
         }
     }
 

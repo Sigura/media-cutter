@@ -50,6 +50,7 @@ import com.mediacutter.data.Messages
 import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.media.Opened
+import com.mediacutter.data.media.Source
 import com.mediacutter.data.media.Sources
 import com.mediacutter.data.media.Thumbs
 import com.mediacutter.data.media.VideoReader
@@ -280,7 +281,11 @@ private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit)
     }
     val preview = remember(editor) {
         Preview(editor, scope) { files, listener ->
-            FfmpegPlayer(files, listener, editor::table) { i -> editor.sources[i].let { it.width to it.height } }
+            FfmpegPlayer(
+                files, listener, editor::table,
+                size = { i -> editor.sources[i].let { it.width to it.height } },
+                hasSound = { i -> (editor.sources[i] as? Source.Video)?.info?.hasAudio == true },
+            )
         }
     }
     DisposableEffect(editor) {
