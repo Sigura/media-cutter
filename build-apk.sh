@@ -11,6 +11,8 @@ set -euo pipefail
 #   --variant <type>    Build variant: debug (default) or release
 #   --clean             Run ./gradlew clean before building
 #   --install           Install APK via adb after successful build
+#   --debug-key         Release only: sign with the debug key instead of the
+#                       shared release key (passes -Pmediacutter.debugKey=true)
 #   --lint              Run Android lint checks before building
 #   --no-color          Disable colored output (for CI)
 #   --ci                CI mode: --no-color + strict + non-interactive
@@ -27,12 +29,25 @@ set -euo pipefail
 #   When prerequisites are missing, the script prints platform-specific fix
 #   commands (apt/brew/sdkmanager) and exits with a clear error message.
 #
+# Release signing (shared host key, never created by this script):
+#   • Unless PAGEPATCH_KEYSTORE is already set, sources
+#     ~/.android-signing/shared/signing.env if it exists
+#     (override the path with MEDIA_CUTTER_SIGNING_ENV). It exports
+#     PAGEPATCH_KEYSTORE (path), PAGEPATCH_KEY_ALIAS, PAGEPATCH_KEYSTORE_PASS.
+#   • Gradle builds app-release-unsigned.apk; apksigner from the newest
+#     numbered build-tools folder signs it (passwords via env:, never on the
+#     command line) and `apksigner verify` checks it:
+#     release/media-cutter-release.apk
+#   • Without the key settings: release/media-cutter-release-unsigned.apk with
+#     a warning, and --install is refused before the build starts.
+#
 # Examples:
 #   ./build-apk.sh                                  # debug build
 #   ./build-apk.sh --variant release                # release build
 #   ./build-apk.sh --variant release --clean --install
 #   ./build-apk.sh --ci --variant debug             # CI pipeline
 #   ./build-apk.sh --install                        # quick dev iteration
+#   ./build-apk.sh --variant release --debug-key    # release, debug-signed
 # =============================================================================
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -46,6 +61,7 @@ APK_NAME="media-cutter"
 DO_CLEAN=false
 DO_INSTALL=false
 DO_LINT=false
+USE_DEBUG_KEY=false
 USE_COLOR=true
 CI_MODE=false
 SHOW_HELP=false
@@ -63,6 +79,10 @@ while [[ $# -gt 0 ]]; do
             ;;
         --install)
             DO_INSTALL=true
+            shift
+            ;;
+        --debug-key)
+            USE_DEBUG_KEY=true
             shift
             ;;
         --lint)
@@ -92,7 +112,7 @@ done
 
 # ── Help ─────────────────────────────────────────────────────────────────────
 if $SHOW_HELP; then
-    head -36 "$0" | sed -n '/^# =/,/^# ==/p' | sed 's/^# \?//' | head -n -1
+    head -60 "$0" | sed -n '/^# =/,/^# ==/p' | sed 's/^# \?//' | head -n -1
     exit 0
 fi
 
@@ -148,12 +168,49 @@ if [[ "$VARIANT_LOWER" != "debug" && "$VARIANT_LOWER" != "release" ]]; then
 fi
 VARIANT="$VARIANT_LOWER"
 
+# ── Release signing ─────────────────────────────────────────────────────────
+# none (debug variant) | debug-key | shared | unsigned
+SIGNING="none"
+if [[ "$VARIANT" == "release" ]]; then
+    if $USE_DEBUG_KEY; then
+        SIGNING="debug-key"
+    else
+        if [[ -z "${PAGEPATCH_KEYSTORE:-}" ]]; then
+            SIGNING_ENV="${MEDIA_CUTTER_SIGNING_ENV:-$HOME/.android-signing/shared/signing.env}"
+            if [[ -f "$SIGNING_ENV" ]]; then
+                source "$SIGNING_ENV"
+            fi
+        fi
+        if [[ -n "${PAGEPATCH_KEYSTORE:-}" ]]; then
+            if [[ -z "${PAGEPATCH_KEY_ALIAS:-}" || -z "${PAGEPATCH_KEYSTORE_PASS:-}" ]]; then
+                error "PAGEPATCH_KEYSTORE is set, but PAGEPATCH_KEY_ALIAS or PAGEPATCH_KEYSTORE_PASS is empty."
+                exit 1
+            fi
+            if [[ ! -f "$PAGEPATCH_KEYSTORE" ]]; then
+                error "Keystore not found: ${PAGEPATCH_KEYSTORE}"
+                exit 1
+            fi
+            # apksigner reads the password via env:, so it must be exported.
+            export PAGEPATCH_KEYSTORE_PASS
+            SIGNING="shared"
+        else
+            SIGNING="unsigned"
+            warn "No release key: neither PAGEPATCH_KEYSTORE nor ${SIGNING_ENV} — the APK will be unsigned."
+            if $DO_INSTALL; then
+                error "--install needs a signed APK. Provide the signing env, or use --debug-key."
+                exit 1
+            fi
+        fi
+    fi
+fi
+
 # ── Banner ──────────────────────────────────────────────────────────────────
 header "Media Cutter Android APK Builder"
 echo "  Variant:       ${VARIANT}"
 echo "  Clean:         ${DO_CLEAN}"
 echo "  Lint:          ${DO_LINT}"
 echo "  Install:       ${DO_INSTALL}"
+echo "  Signing:       ${SIGNING}"
 echo "  CI mode:       ${CI_MODE}"
 echo ""
 
@@ -674,6 +731,21 @@ else
            ${OS_ID:+${OS_ID} — }use SDKMAN:  sdk install gradle 8.12"
 fi
 
+# ── apksigner (release signed with the shared key) ──────────────────────────
+APKSIGNER=""
+if [[ "$SIGNING" == "shared" ]]; then
+    BT_ROOT="${SDK_DIR:-${ANDROID_HOME:-}}/build-tools"
+    BT_NEWEST=$(ls -1 "$BT_ROOT" 2>/dev/null | grep -E '^[0-9]' | sort -V | tail -1 || true)
+    if [[ -n "$BT_NEWEST" && -x "${BT_ROOT}/${BT_NEWEST}/apksigner" ]]; then
+        APKSIGNER="${BT_ROOT}/${BT_NEWEST}/apksigner"
+        info "apksigner: ${APKSIGNER}"
+    else
+        fail_check "apksigner" \
+            "No apksigner in a numbered build-tools folder under ${BT_ROOT}.
+           ${SDK_DIR:-\$ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager \"build-tools;${REQUIRED_BUILD_TOOLS}\""
+    fi
+fi
+
 # ── Fail if anything is missing ─────────────────────────────────────────────
 if [[ ${#MISSING[@]} -gt 0 ]]; then
     echo ""
@@ -729,8 +801,14 @@ GRADLE_TASK="assemble${VARIANT^}"
 GIT_HASH=$(git -C "$SCRIPT_DIR" rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
 info "Git hash: ${GIT_HASH}"
 
+GRADLE_SIGNING_ARGS=()
+if [[ "$SIGNING" == "debug-key" ]]; then
+    GRADLE_SIGNING_ARGS=(-Pmediacutter.debugKey=true)
+fi
+
 ./gradlew "$GRADLE_TASK" \
     -PgitHash="$GIT_HASH" \
+    "${GRADLE_SIGNING_ARGS[@]}" \
     --no-daemon \
     --warning-mode=all \
     --build-cache \
@@ -755,7 +833,9 @@ BUILD_DURATION=$((SECONDS - BUILD_START))
 # =============================================================================
 APK_DIR="app/build/outputs/apk/${VARIANT}"
 APK_SRC="${APK_DIR}/app-${VARIANT}.apk"
-APK_DST="./${APK_NAME}-${VARIANT}.apk"
+if [[ "$SIGNING" == "shared" || "$SIGNING" == "unsigned" ]]; then
+    APK_SRC="${APK_DIR}/app-${VARIANT}-unsigned.apk"
+fi
 
 if [[ ! -f "$APK_SRC" ]]; then
     error "APK not found at ${APK_SRC}"
@@ -767,8 +847,30 @@ fi
 # ── Move the finished APK into ./release ────────────────────────────────────
 RELEASE_DIR="./release"
 mkdir -p "$RELEASE_DIR"
-mv "$APK_SRC" "${RELEASE_DIR}/${APK_NAME}-${VARIANT}.apk"
 APK_DST="${RELEASE_DIR}/${APK_NAME}-${VARIANT}.apk"
+case "$SIGNING" in
+    shared)
+        info "Signing with ${PAGEPATCH_KEY_ALIAS} from ${PAGEPATCH_KEYSTORE}"
+        "$APKSIGNER" sign \
+            --ks "$PAGEPATCH_KEYSTORE" \
+            --ks-key-alias "$PAGEPATCH_KEY_ALIAS" \
+            --ks-pass env:PAGEPATCH_KEYSTORE_PASS \
+            --key-pass env:PAGEPATCH_KEYSTORE_PASS \
+            --out "$APK_DST" \
+            "$APK_SRC"
+        "$APKSIGNER" verify "$APK_DST"
+        rm -f "$APK_SRC"
+        info "Signature verified"
+        ;;
+    unsigned)
+        APK_DST="${RELEASE_DIR}/${APK_NAME}-${VARIANT}-unsigned.apk"
+        mv "$APK_SRC" "$APK_DST"
+        warn "APK is unsigned and will not install: ${APK_DST}"
+        ;;
+    *)
+        mv "$APK_SRC" "$APK_DST"
+        ;;
+esac
 info "APK ready: ${APK_DST}"
 
 # ── Build summary ───────────────────────────────────────────────────────────
