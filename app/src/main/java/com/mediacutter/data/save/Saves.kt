@@ -1,6 +1,9 @@
 package com.mediacutter.data.save
 
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Process
 import android.util.Log
@@ -22,6 +25,7 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.TransformationRequest
 import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
+import com.mediacutter.MainActivity
 import com.mediacutter.data.Messages
 import com.mediacutter.data.UiMessage
 import com.mediacutter.data.exportErrorText
@@ -169,6 +173,22 @@ class Saves(
                 }
                 if (cancelled) break
             }
+        }
+    }
+
+    /** [text] with *Open*, which offers the apps that view [uri] (this one left out); no button without a URI. */
+    fun savedMessage(text: String, uri: Uri?): UiMessage =
+        UiMessage(text, actionLabel = uri?.let { "Open" }, long = true, onAction = uri?.let { u -> { view(u) } })
+
+    private fun view(uri: Uri) {
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, context.contentResolver.getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(view, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            context.startActivity(chooser)
+        } catch (e: ActivityNotFoundException) {
+            messages.show("No app here opens this file")
         }
     }
 
@@ -387,7 +407,7 @@ class Saves(
         if (!r.replaceOriginal) {
             val uri = Paths.scan(context, target.path)[0]
             onSaved(target, uri, false)
-            messages.show(UiMessage("Saved ${target.name}$how", long = true))
+            messages.show(savedMessage("Saved ${target.name}$how", uri))
             return
         }
         val replaced = withContext(Dispatchers.IO) {
@@ -399,7 +419,7 @@ class Saves(
         if (replaced == null) {
             val uri = Paths.scan(context, target.path)[0]
             onSaved(target, uri, false)
-            messages.show(UiMessage("Saved ${target.name}$how; the original couldn't be moved to the trash", long = true))
+            messages.show(savedMessage("Saved ${target.name}$how; the original couldn't be moved to the trash", uri))
             return
         }
         val (ticket, final) = replaced

@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.mediacutter.MediaCutterApp
-import com.mediacutter.data.UiMessage
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.media.CombineProbe
@@ -335,7 +334,7 @@ class AppState(private val app: MediaCutterApp) {
     fun startCombine(s: CombineSession, returnTo: ((File, Uri?) -> Unit)? = null) {
         val job = s.job() ?: return
         app.combines.start(job) { f, uri ->
-            app.messages.show(UiMessage("Saved ${f.name}", long = true))
+            app.messages.show(app.saves.savedMessage("Saved ${f.name}", uri))
             when {
                 returnTo != null -> returnTo(f, uri)
                 (screen as? Screen.Combining)?.session === s -> open(f.path)
