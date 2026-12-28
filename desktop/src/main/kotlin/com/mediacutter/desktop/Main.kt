@@ -40,6 +40,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -165,6 +166,9 @@ private class DesktopApp {
 
     var screen by mutableStateOf<Screen>(Screen.Home)
     var settingsOpen by mutableStateOf(false)
+
+    /** Counts launches that handed their files to this window, which comes to the front for each. */
+    var raised by mutableIntStateOf(0)
     val cuts = CutsInProgress(scope, drafts, meta, messages, videoReader)
     private var openJob: Job? = null
 
@@ -389,6 +393,7 @@ private class DesktopApp {
 fun main(args: Array<String>) {
     Crashes.install(args)
     if (Crashes.hasPending()) return crashScreen()
+    if (SingleInstance.handOver(args.map(::File))) return
     val app = DesktopApp()
     app.cuts.refresh()
     app.scope.launch(Dispatchers.IO) {
@@ -398,6 +403,12 @@ fun main(args: Array<String>) {
     }
     // One file opens, several go to Combine, as when dropped on the window.
     app.drop(args.map(::File))
+    SingleInstance.listen { files ->
+        app.scope.launch {
+            app.drop(files)
+            app.raised++
+        }
+    }
     application {
         val state = rememberWindowState(size = DpSize(1280.dp, 800.dp))
         // The title shows a save's progress, as Android's notification does, also while the window is minimised.
@@ -416,6 +427,12 @@ fun main(args: Array<String>) {
             state = state,
             title = title,
         ) {
+            LaunchedEffect(app.raised) {
+                if (app.raised == 0) return@LaunchedEffect
+                state.isMinimized = false
+                window.toFront()
+                window.requestFocus()
+            }
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Root(app)
                 if (app.closeAsked) {

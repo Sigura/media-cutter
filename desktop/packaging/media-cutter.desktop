@@ -1,9 +1,13 @@
 [Desktop Entry]
+Version=1.5
 Name=Media Cutter
+GenericName=Video Editor
 Comment=Cuts videos and animated images frame by frame
 Exec=/opt/media-cutter/bin/media-cutter %F
 Icon=/opt/media-cutter/lib/media-cutter.png
 Terminal=false
 Type=Application
-Categories=AudioVideo;Video;
+Categories=AudioVideo;Video;AudioVideoEditing;
+Keywords=cut;trim;video;gif;webp;apng;combine;
+SingleMainWindow=true
 MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;video/x-msvideo;video/3gpp;video/mp2t;video/mpeg;video/x-m4v;video/x-flv;video/x-ms-wmv;image/gif;image/webp;image/apng;image/png;
