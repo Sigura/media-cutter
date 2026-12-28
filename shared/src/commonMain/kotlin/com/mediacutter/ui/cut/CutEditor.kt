@@ -203,10 +203,14 @@ class CutEditor(
     /**
      * Drags the edge before block [i] of [base], the cut when the drag began, to [frame]; one undo
      * step per drag ([dragId]). Blocks the edge passed over come back when it is dragged back.
+     * The edge stays under the finger; [endBoundaryDrag] puts it on a keyframe in *No quality loss*.
      */
-    fun moveBoundary(base: Cut, i: Int, frame: Int, dragId: Int) {
-        val f = if (keyframeMode) table(base[i].source).nearestKeyframe(frame) else frame
-        apply(base.moveBoundary(i, f), group = "edge$dragId")
+    fun moveBoundary(base: Cut, i: Int, frame: Int, dragId: Int) = apply(base.moveBoundary(i, frame), group = "edge$dragId")
+
+    fun endBoundaryDrag(base: Cut, i: Int, frame: Int, dragId: Int) {
+        if (!keyframeMode) return
+        val next = base.moveBoundary(i, table(base[i].source).nearestKeyframe(frame))
+        if (!next.sameAs(cut)) apply(next, group = "edge$dragId")
     }
 
     fun move(from: Int, to: Int) = apply(cut.move(from, to))

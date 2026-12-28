@@ -190,6 +190,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                         var zoomAtPinch = zoom.pxPerFrame
                         var lastSnap: Int? = null
                         var dragBase: Cut? = null
+                        var dragFrame = -1
                         var pointerX = x0
                         // A long press near any movable boundary grabs it, selected block or not.
                         val downAt = System.currentTimeMillis()
@@ -257,14 +258,19 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
                                 lastSnap = snapped
                                 f = snapped ?: f
                                 ed.moveBoundary(base, edge, f, dragId)
-                                preview.show(FramePos(seg.source, f))
+                                dragFrame = f
+                                // The frame at the dragged edge of the selected block: its last one when the edge is its end.
+                                preview.show(FramePos(seg.source, if (ed.selected == edge - 1) f - 1 else f))
                             } else if (pressed.isNotEmpty()) {
                                 val lay = layout()
                                 val x = startCentre - (pointerX - x0)
                                 ed.seek(lay.positionAt(x), lay.segmentAt(x))
                             }
                         }
-                        if (edge >= 0 && moved) preview.show(ed.current)
+                        if (edge >= 0 && moved) {
+                            dragBase?.let { if (dragFrame >= 0) ed.endBoundaryDrag(it, edge, dragFrame, dragId) }
+                            preview.show(ed.current)
+                        }
                         if (!moved && !grabbed) {
                             val i = layout().segmentAt(contentX0)
                             val now = System.currentTimeMillis()
