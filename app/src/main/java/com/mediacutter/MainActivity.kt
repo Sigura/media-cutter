@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -84,6 +85,7 @@ import com.mediacutter.ui.cut.CutActions
 import com.mediacutter.ui.cut.CutEditor
 import com.mediacutter.ui.cut.CutScreen
 import com.mediacutter.ui.cut.LocalThumbs
+import com.mediacutter.ui.cut.ExoVideoPlayer
 import com.mediacutter.ui.cut.Preview
 import com.mediacutter.ui.cut.SaveDialog
 import com.mediacutter.ui.cut.SaveProgress
@@ -108,7 +110,7 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         hasAccess = storageAccess()
-        app.state.refreshDrafts()
+        app.state.drafts.refresh()
         if (savedInstanceState == null) handle(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) { Root() }
@@ -236,6 +238,12 @@ class MainActivity : ComponentActivity() {
         val mime = arrayOf("video/*", "image/gif", "image/webp", "image/png", "image/apng")
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = false) } }
         val pickAppend = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = true) } }
+        val pickCombine = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            when {
+                uris.size > 1 -> app.state.combine(uris)
+                uris.size == 1 -> openUri(uris[0], append = false)
+            }
+        }
         // The screen stays on while a save runs with the app in front.
         val saving = app.saves.busy
         DisposableEffect(saving) {
@@ -244,7 +252,7 @@ class MainActivity : ComponentActivity() {
         }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             when (val s = app.state.screen) {
-                Screen.Home -> Home(onOpen = { pick.launch(mime) })
+                Screen.Home -> Home(onOpen = { pick.launch(mime) }, onCombine = { pickCombine.launch(mime) })
                 is Screen.Opening -> Opening(s)
                 is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
                 is Screen.Combining -> CombineScreen(
@@ -294,7 +302,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Home(onOpen: () -> Unit) {
+    private fun Home(onOpen: () -> Unit, onCombine: () -> Unit) {
         val ctx = LocalContext.current
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Media Cutter", color = Color.White, fontSize = 24.sp)
@@ -316,9 +324,10 @@ class MainActivity : ComponentActivity() {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = onOpen) { Text("Open a file") }
+                OutlinedButton(onClick = onCombine) { Text("Combine files") }
                 OutlinedButton(onClick = { app.state.settingsOpen = true }) { Text("Settings") }
             }
-            val drafts = app.state.drafts
+            val drafts = app.state.drafts.list
             val trashed by produceState(emptyList<Trash.Ticket>()) {
                 withContext(Dispatchers.IO) { app.trash }.items.collect { value = it }
             }
@@ -328,16 +337,19 @@ class MainActivity : ComponentActivity() {
                     Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 items(drafts, key = { "d:" + it.sources[0].path }) { d ->
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .combinedClickable(onLongClick = { app.state.removeDraft(d) }) { app.state.open(d.sources[0].path) }
-                            .padding(vertical = 10.dp),
-                    ) {
-                        Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            File(d.sources[0].path).parent.orEmpty() + " · " + dates.format(Date(d.time)),
-                            color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f)
+                                .combinedClickable(onLongClick = { app.state.drafts.remove(d) }) { app.state.open(d.sources[0].path) }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                File(d.sources[0].path).parent.orEmpty() + " · " + dates.format(Date(d.time)),
+                                color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(onClick = { app.state.drafts.remove(d) }) { Text("Forget") }
                     }
                 }
                 if (trashed.isNotEmpty()) item(key = "trash") {
@@ -386,7 +398,7 @@ class MainActivity : ComponentActivity() {
         val thumbs = remember(editor) {
             Thumbs(app.appScope, heightPx).also { t -> editor.sources.forEachIndexed { i, s -> t.add(s, editor.table(i)) } }
         }
-        val preview = remember(editor) { Preview(ctx, editor, scope) }
+        val preview = remember(editor) { Preview(editor, scope) { files, listener -> ExoVideoPlayer(ctx, files, listener) } }
         // Playback stops when the app goes to the background.
         LifecycleEventEffect(Lifecycle.Event.ON_STOP) { preview.stopPlaying() }
         DisposableEffect(editor) {
@@ -415,7 +427,7 @@ class MainActivity : ComponentActivity() {
         BackHandler { closeEditor() }
         app.state.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
             AppendDialog(
-                ch,
+                ch.probed.last().file.name, ch.analysis, ch.addRefused,
                 onAdd = { app.state.appendToCut(ch) },
                 onCombine = { app.state.appendCombined(ch, it) },
                 onDismiss = { app.state.dismissAppend(ch) },
@@ -430,7 +442,7 @@ class MainActivity : ComponentActivity() {
             CutScreen(
                 editor, thumbs, preview,
                 CutActions(back = ::closeEditor, save = { saving = true }, append = onAppend, settings = { app.state.settingsOpen = true }, desktop = desktop, tv = tv),
-                tabletopHinge = hinge?.bounds,
+                tabletopHinge = hinge?.bounds?.let { IntRect(it.left, it.top, it.right, it.bottom) },
                 covered = app.state.settingsOpen,
             )
         }
@@ -456,7 +468,7 @@ class MainActivity : ComponentActivity() {
             val open = (app.state.screen as? Screen.Editing)?.editor === editor
             // The original is in the trash: the editor on it closes.
             if (replaced && open) app.state.closeEditor(keepDraft = false)
-            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.refreshDrafts(after = editor.dropDraft())
+            if (replaced || editor.cut == r.cut && editor.sources.size == r.sources.size) app.state.drafts.refresh(after = editor.dropDraft())
             if ((forCaller || backToCaller) && !isFinishing) {
                 val last = ++saved == files
                 if (last && (app.state.screen as? Screen.Editing)?.editor === editor) app.state.closeEditor(keepDraft = false)

@@ -1,38 +1,29 @@
 package com.mediacutter.data.media
 
+import android.graphics.Bitmap
 import android.graphics.ImageFormat
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
+import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.Grey
 import java.io.IOException
-
-/** What the editor needs to know about a video before it opens (todo §13.1). */
-class VideoInfo(
-    val width: Int,
-    val height: Int,
-    val rotation: Int,
-    val durationUs: Long,
-    val mime: String,
-    val hasAudio: Boolean,
-    /** A platform decoder for the video track exists. */
-    val decodable: Boolean,
-    /** The video track's bitrate as the container states it, 0 when it doesn't. */
-    val bitrate: Int = 0,
-    /** The other tracks' stated bitrates together. */
-    val otherBitrate: Int = 0,
-)
 
 /**
  * The frames of a video without decoding them (sample times and sync flags from the container)
  * and their 64×64 grey analysis through `MediaCodec` (todo §13.1, rules 1–6). Blocking and
  * cancellable through [isCancelled]; call on a background thread.
  */
-class VideoFrames(private val path: String) {
-    fun info(): VideoInfo {
+class VideoFrames(private val path: String) : VideoReader {
+    override fun thumbnailer(): VideoThumbnailer = RetrieverThumbnailer(path)
+
+    override fun info(): VideoInfo {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(path)
@@ -60,7 +51,7 @@ class VideoFrames(private val path: String) {
     }
 
     /** Every frame's time and keyframe flag: walks the samples, reads no picture data. */
-    fun table(isCancelled: () -> Boolean, progress: (Float) -> Unit = {}): FrameTable {
+    override fun table(isCancelled: () -> Boolean, progress: (Float) -> Unit): FrameTable {
         val ex = MediaExtractor()
         try {
             ex.setDataSource(path)
@@ -102,13 +93,13 @@ class VideoFrames(private val path: String) {
      * picture after them, frames after the decoder's last picture repeat it. Stops at [until]
      * (exclusive). [onGrey] gets each frame's grey picture (a reused buffer), from [from] - 1 on.
      */
-    fun analyse(
+    override fun analyse(
         table: FrameTable,
         from: Int,
-        until: Int = table.count,
+        until: Int,
         isCancelled: () -> Boolean,
         chunk: (Int, FloatArray, FloatArray, Int) -> Unit,
-        onGrey: ((Int, ByteArray) -> Unit)? = null,
+        onGrey: ((Int, ByteArray) -> Unit)?,
     ) {
         // diff[from - 1] needs the picture of from - 1 again.
         val start = (from - 1).coerceAtLeast(0)
@@ -231,4 +222,27 @@ class VideoFrames(private val path: String) {
 
     private fun videoTrack(ex: MediaExtractor): Int? =
         (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true }
+}
+
+/** Thumbnails through one `MediaMetadataRetriever` (Media Viewer README §3.4). */
+private class RetrieverThumbnailer(private val path: String) : VideoThumbnailer {
+    private var r: MediaMetadataRetriever? = null
+
+    override fun frame(us: Long, exact: Boolean, w: Int, h: Int): ImageBitmap? {
+        val r = r ?: MediaMetadataRetriever().also {
+            it.setDataSource(path)
+            r = it
+        }
+        val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+        val bmp = if (Build.VERSION.SDK_INT >= 27) {
+            r.getScaledFrameAtTime(us, option, w, h)
+        } else {
+            r.getFrameAtTime(us, option)?.let { b -> Bitmap.createScaledBitmap(b, w, h, true).also { if (it !== b) b.recycle() } }
+        }
+        return bmp?.asImageBitmap()
+    }
+
+    override fun release() {
+        r?.release()
+    }
 }

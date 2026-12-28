@@ -37,6 +37,17 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            // Robolectric takes minutes, so the README screenshots run only when asked for (tools/readme-screenshots.sh).
+            if (project.hasProperty("screenshots")) {
+                test.systemProperty("roborazzi.test.record", "true")
+                test.systemProperty("readme.media", layout.buildDirectory.dir("readme-media").get().asFile.path)
+                test.systemProperty("readme.images", rootProject.file("docs/images").path)
+            } else {
+                test.exclude("**/ReadmeScreenshots*")
+            }
+        }
     }
 
     buildFeatures {
@@ -46,6 +57,9 @@ android {
 }
 
 dependencies {
+    implementation(project(":core"))
+    implementation(project(":shared"))
+
     implementation(libs.kotlinx.coroutines.android)
 
     implementation(libs.androidx.core.ktx)
@@ -69,4 +83,6 @@ dependencies {
     implementation(libs.media3.ffmpeg)
 
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
 }

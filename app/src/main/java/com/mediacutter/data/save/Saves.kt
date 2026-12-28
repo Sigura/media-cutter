@@ -5,12 +5,8 @@ import android.net.Uri
 import android.os.Process
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -29,31 +25,19 @@ import androidx.media3.transformer.VideoEncoderSettings
 import com.mediacutter.data.Messages
 import com.mediacutter.data.UiMessage
 import com.mediacutter.data.exportErrorText
-import com.mediacutter.data.anim.ApngInput
-import com.mediacutter.data.anim.ApngWriter
 import com.mediacutter.data.anim.CutException
-import com.mediacutter.data.anim.FadedCanvases
-import com.mediacutter.data.anim.FileSource
-import com.mediacutter.data.anim.GifInput
-import com.mediacutter.data.anim.GifWriter
-import com.mediacutter.data.anim.WebpInput
-import com.mediacutter.data.anim.WebpWriter
 import com.mediacutter.data.anim.WriteProgress
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.TAG
 import com.mediacutter.data.fs.Trash
-import com.mediacutter.data.media.AnimCanvases
 import com.mediacutter.data.media.AnimInfo
-import com.mediacutter.data.media.AnimKind
 import com.mediacutter.data.media.PlatformWebpEncoder
 import com.mediacutter.domain.AnimPlan
 import com.mediacutter.domain.Clip
 import com.mediacutter.domain.Cut
-import com.mediacutter.domain.Fade
 import com.mediacutter.domain.FramePos
 import com.mediacutter.domain.Seams
 import com.mediacutter.domain.ExportPlan
-import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.SaveNames
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -63,55 +47,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
-/** One save in progress, shown over the editor and the home screen. */
-@Stable
-class SaveTask(val name: String, private val onCancel: () -> Unit) {
-    /** 0..1, or null while the writer can't tell. */
-    var progress by mutableStateOf<Float?>(null)
-        internal set
-
-    /** Still getting ready (reading seam frames, starting the encoder): nothing is written yet. */
-    var preparing by mutableStateOf(false)
-        internal set
-
-    fun cancel() = onCancel()
-}
-
-/** What to save: a snapshot of the editor taken on the main thread. */
-data class SaveRequest(
-    val sources: List<File>,
-    val tables: List<FrameTable>,
-    /** Per source, null for a video. */
-    val anims: List<AnimInfo?>,
-    val cut: Cut,
-    /** *No quality loss* (videos only). */
-    val keyframes: Boolean,
-    val replaceOriginal: Boolean,
-    /** The folder the result goes to. */
-    val dir: File,
-    /** The bitrate a re-encoded video asks for; null leaves it to the encoder. */
-    val videoBitrate: Int? = null,
-    /** A source has a sound track. */
-    val hasSound: Boolean = false,
-    /** The result has no sound track. */
-    val withoutSound: Boolean = false,
-    /** Animations: fade the jumps next to duplicated blocks ([Seams]). */
-    val smoothSeams: Boolean = false,
-    /** Set for one file of *Each kept block as its own file*: named `name.cut-NN.ext`. */
-    val part: SavePart? = null,
-)
-
 /** Called with each saved file, its MediaStore URI when it has one, and whether the original was replaced. */
 typealias OnSaved = (File, Uri?, Boolean) -> Unit
-
-/** File [index] (from 1) of a save split by kept blocks; the number is padded to [digits]. */
-data class SavePart(val index: Int, val digits: Int)
 
 /**
  * Saves cuts as new files next to the first source (todo §13.1, step 4). Every save runs in the
@@ -248,7 +189,8 @@ class Saves(
     private fun saveVideo(r: SaveRequest, onSaved: OnSaved) {
         val clips = ExportPlan.clips(r.cut, r.tables::get, r.keyframes)
         if (clips.isEmpty()) {
-            messages.show("Everything is removed: there is nothing to save")
+            if (r.cut.segments.all { it.removed }) messages.show("Everything is removed: there is nothing to save")
+            else offerExact(r, "No kept block reaches a keyframe: save it exact instead", onSaved)
             return
         }
         launchReading(r.sources) { runVideo(r, clips, onSaved) }
@@ -409,7 +351,7 @@ class Saves(
             var cancelled = false
             val done = try {
                 val fades = if (r.smoothSeams) Seams.fades(r.cut, frames) else emptyMap()
-                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, fades, part, progress) }
+                withContext(Dispatchers.IO) { writeAnimated(r.sources, infos, kind, frames, fades, part, progress, PlatformWebpEncoder) }
                 true
             } catch (e: InterruptedException) {
                 cancelled = true
@@ -426,33 +368,6 @@ class Saves(
             }
             if (done) finish(r, part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
             cancelled
-        }
-    }
-
-    private fun writeAnimated(
-        files: List<File>, infos: List<AnimInfo>, kind: AnimKind, frames: List<FramePos>, fades: Map<Int, Fade>, part: File, progress: WriteProgress,
-    ) {
-        val srcs = files.map { FileSource(it) }
-        try {
-            AnimCanvases(files, infos).use { decoded ->
-                val canvases = if (fades.isEmpty()) decoded else FadedCanvases(decoded)
-                when (kind) {
-                    AnimKind.GIF -> {
-                        val inputs = srcs.mapIndexed { i, s -> GifInput(s, infos[i].gif!!) }
-                        BufferedOutputStream(FileOutputStream(part)).use { GifWriter.write(inputs, GifWriter.plan(inputs, frames, fades), canvases, it, progress) }
-                    }
-                    AnimKind.WEBP -> {
-                        val inputs = srcs.mapIndexed { i, s -> WebpInput(s, infos[i].webp!!) }
-                        WebpWriter.write(inputs, WebpWriter.plan(inputs, frames, fades), canvases, PlatformWebpEncoder, part, progress)
-                    }
-                    AnimKind.APNG -> {
-                        val inputs = srcs.mapIndexed { i, s -> ApngInput(s, infos[i].apng!!) }
-                        BufferedOutputStream(FileOutputStream(part)).use { ApngWriter.write(inputs, ApngWriter.plan(inputs, frames, fades), canvases, it, progress) }
-                    }
-                }
-            }
-        } finally {
-            srcs.forEach { it.close() }
         }
     }
 
@@ -484,7 +399,7 @@ class Saves(
         if (replaced == null) {
             val uri = Paths.scan(context, target.path)[0]
             onSaved(target, uri, false)
-            messages.show(UiMessage("Saved ${target.name}; the original couldn't be moved to the trash", long = true))
+            messages.show(UiMessage("Saved ${target.name}$how; the original couldn't be moved to the trash", long = true))
             return
         }
         val (ticket, final) = replaced

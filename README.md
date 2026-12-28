@@ -10,6 +10,8 @@ It is built in the spirit of Media Viewer and follows its rules:
 
 One APK runs on phones, tablets, foldables, Chromebooks, Samsung DeX and Android TV (Android 8.0+, API 26). It is driven by touch, with full keyboard, mouse and TV-remote support.
 
+A desktop version for Linux runs the same editor and Combine screen on videos (through the system's ffmpeg) and animated GIF, WebP and APNG files. It comes as a .deb with its own Java runtime.
+
 ## Contents
 
 1. [Features](docs/FEATURES.md)
@@ -30,3 +32,5 @@ tools/typecheck/run.sh     # Kotlin type check of the whole app against desktop 
 ```
 
 Both download kotlinc and their jars into `$TYPECHECK_WORK` (default `/tmp/media-cutter-typecheck`) on the first run. The type check uses hand-written stubs for Google-only libraries (`tools/typecheck/stubs`), so a call the real library lacks can still slip through; the Gradle build is the final word.
+
+The desktop app runs from the source with `./gradlew :desktop:run [files…]`. `./build-deb.sh` builds the .deb into `release/` (`--variant release` for a ProGuard build, `--smoke-test` to start it once, `--install` to install it with apt); it checks for the JDK, `fakeroot`, `dpkg-deb` and `objcopy` and prints the apt command for what is missing. Videos need the `ffmpeg` package installed (`ffmpeg` and `ffprobe` on the `PATH`).
