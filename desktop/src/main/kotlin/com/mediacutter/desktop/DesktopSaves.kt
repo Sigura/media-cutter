@@ -46,8 +46,6 @@ class DesktopSaves(
     private val messages: Messages,
     private val trash: DesktopTrash,
     private val partsDir: File,
-    /** *Save as HEVC*, read at each save. */
-    private val hevc: () -> Boolean,
 ) {
     val running = mutableStateListOf<SaveTask>()
 
@@ -145,7 +143,7 @@ class DesktopSaves(
             val write: (File, (Float) -> Boolean) -> String? = { part, progress ->
                 // A clip from a file without sound would leave the joined sound track short: then there is none.
                 sound = one.hasSound && !one.withoutSound && one.sources.distinct().all { FfmpegVideoReader(it.path).info().hasAudio }
-                FfmpegSave(one, clips, hevc()).write(part, sound, progress)
+                FfmpegSave(one, clips).write(part, sound, progress)
             }
             return run(one, "mp4", write, onSaved) { text, why ->
                 when {
@@ -203,8 +201,10 @@ class DesktopSaves(
         val target = job.target
         val stop = AtomicBoolean(false)
         val task = SaveTask(target.name) { stop.set(true) }
+        task.preparing = true
         running.add(task)
         val progress = { f: Float ->
+            if (task.preparing) task.preparing = false
             task.progress = f
             stop.get()
         }
@@ -222,7 +222,7 @@ class DesktopSaves(
             false
         } catch (e: IOException) {
             Log.w(TAG, "Combine to ${target.path} failed", e)
-            messages.show(UiMessage("Couldn't save ${target.name} (${e.message ?: e.javaClass.simpleName})", long = true))
+            messages.show(UiMessage(failText(target, e.message ?: e.javaClass.simpleName), long = true))
             false
         } finally {
             running.remove(task)
@@ -258,12 +258,14 @@ class DesktopSaves(
         withContext(Dispatchers.IO) { track(part, true) }
         val stop = AtomicBoolean(false)
         val task = SaveTask(target.name) { stop.set(true) }
+        task.preparing = true
         running.add(task)
         var cancelled = false
         var note: String? = null
         val done = try {
             note = withContext(Dispatchers.IO) {
                 write(part) { f ->
+                    if (task.preparing) task.preparing = false
                     task.progress = f
                     stop.get()
                 }
@@ -278,12 +280,8 @@ class DesktopSaves(
         } catch (e: IOException) {
             Log.w(TAG, "Save of ${src.path} failed", e)
             val why = e.message ?: e.javaClass.simpleName
-            if (target.parentFile?.canWrite() == false) {
-                messages.show(UiMessage("Couldn't save ${target.name}: ${target.parent} can't be written to", long = true))
-            } else {
-                val text = "Couldn't save ${target.name} ($why)"
-                messages.show(retry(text, why) ?: UiMessage(text, long = true))
-            }
+            val text = failText(target, why)
+            messages.show((if (unwritable(target)) null else retry(text, why)) ?: UiMessage(text, long = true))
             false
         } finally {
             running.remove(task)
@@ -292,6 +290,12 @@ class DesktopSaves(
         withContext(Dispatchers.IO) { track(part, false) }
         return cancelled
     }
+
+    private fun unwritable(target: File) = target.parentFile?.canWrite() == false
+
+    /** Why a save failed; a folder that can't be written to is the usual reason, as on Android. */
+    private fun failText(target: File, why: String) =
+        if (unwritable(target)) "Couldn't save ${target.name}: ${target.parent} can't be written to" else "Couldn't save ${target.name} ($why)"
 
     private fun targetName(r: SaveRequest, ext: String): String {
         val src = r.sources[0]

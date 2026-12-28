@@ -93,4 +93,17 @@ object SaveNames {
             n++
         }
     }
+
+    /** Where a restored original goes: its own name, or `name.original.ext`, `name.original-2.ext`, … when taken. */
+    fun restoreName(name: String, taken: (String) -> Boolean): String {
+        val base = name.substringBeforeLast(".")
+        val ext = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var candidate = name
+        var n = 1
+        while (taken(candidate)) {
+            candidate = "$base." + (if (n == 1) "original" else "original-$n") + ext
+            n++
+        }
+        return candidate
+    }
 }

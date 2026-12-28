@@ -2,6 +2,7 @@ package com.mediacutter.desktop
 
 import com.mediacutter.data.fs.Log
 import com.mediacutter.data.fs.TAG
+import com.mediacutter.domain.SaveNames
 import java.io.File
 import java.io.IOException
 import java.net.URLDecoder
@@ -34,6 +35,12 @@ class DesktopTrash(private val home: File, private val listFile: File) {
     /** Reads the list, without the entries older than [KEEP_MS] or no longer in the trash. Blocking. */
     @Synchronized
     fun load() {
+        _items.value = read()
+        save()
+    }
+
+    /** The list as the file has it now: another instance of the app may have changed it. */
+    private fun read(): List<Ticket> {
         val now = System.currentTimeMillis()
         val lines = try {
             if (listFile.exists()) listFile.readLines() else emptyList()
@@ -41,7 +48,7 @@ class DesktopTrash(private val home: File, private val listFile: File) {
             Log.w(TAG, "Can't read the list of replaced originals", e)
             emptyList()
         }
-        _items.value = lines.mapNotNull { l ->
+        return lines.mapNotNull { l ->
             val p = l.split('\t')
             if (p.size != 4) return@mapNotNull null
             // Paths are URL-encoded: a file name may hold a tab or a newline.
@@ -49,7 +56,6 @@ class DesktopTrash(private val home: File, private val listFile: File) {
             val t = Ticket(f(1), f(2), f(3), p[0].toLongOrNull() ?: return@mapNotNull null)
             t.takeIf { now - it.time < KEEP_MS && it.trashed.exists() }
         }.sortedByDescending { it.time }
-        save()
     }
 
     private fun save() {
@@ -95,7 +101,7 @@ class DesktopTrash(private val home: File, private val listFile: File) {
             val trashed = File(files, name)
             if (abs.renameTo(trashed)) {
                 Ticket(abs, trashed, info, System.currentTimeMillis()).also {
-                    _items.value = listOf(it) + _items.value
+                    _items.value = listOf(it) + read()
                     save()
                 }
             } else {
@@ -146,13 +152,7 @@ class DesktopTrash(private val home: File, private val listFile: File) {
             return null
         }
         val orig = t.original
-        var dest = orig
-        var n = 1
-        while (dest.exists()) {
-            val tag = if (n == 1) "original" else "original-$n"
-            dest = File(orig.parentFile, "${orig.nameWithoutExtension}.$tag" + (if (orig.extension.isEmpty()) "" else ".${orig.extension}"))
-            n++
-        }
+        val dest = File(orig.parentFile, SaveNames.restoreName(orig.name) { File(orig.parentFile, it).exists() })
         if (!t.trashed.renameTo(dest)) return null
         t.info.delete()
         forget(t)
@@ -160,7 +160,7 @@ class DesktopTrash(private val home: File, private val listFile: File) {
     }
 
     private fun forget(t: Ticket) {
-        _items.value = _items.value.filter { it.trashed != t.trashed }
+        _items.value = read().filter { it.trashed != t.trashed }
         save()
     }
 

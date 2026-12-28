@@ -10,6 +10,7 @@ import com.mediacutter.domain.CombineKind
 import com.mediacutter.domain.FrameTable
 import com.mediacutter.domain.Grey
 import java.io.File
+import java.io.IOException
 
 /**
  * A file given to *Combine*: what the rules see, its middle frame as a thumbnail, and the hashes
@@ -68,6 +69,9 @@ object CombineProbe {
         } catch (e: IllegalStateException) {
             Log.w(TAG, "No thumbnail for ${s.path}", e)
             emptyList()
+        } catch (e: IOException) {
+            Log.w(TAG, "No thumbnail for ${s.path}", e)
+            emptyList()
         } finally {
             r.release()
         }
@@ -77,12 +81,16 @@ object CombineProbe {
     private fun animFrames(s: Source.Animated, at: List<Int>): List<ImageBitmap> {
         if (s.width <= 0 || s.height <= 0) return emptyList()
         val out = ArrayList<ImageBitmap>()
-        Anim.open(s.file, s.info, at.first()).use { d ->
-            for (frame in at) {
-                while (d.index < frame) if (!d.next()) return out
-                val w = (THUMB_HEIGHT.toLong() * s.width / s.height).toInt().coerceAtLeast(1)
-                out.add(scaledArgbImage(d.canvas, s.width, s.height, w, THUMB_HEIGHT))
+        try {
+            Anim.open(s.file, s.info, at.first()).use { d ->
+                for (frame in at) {
+                    while (d.index < frame) if (!d.next()) return out
+                    val w = (THUMB_HEIGHT.toLong() * s.width / s.height).toInt().coerceAtLeast(1)
+                    out.add(scaledArgbImage(d.canvas, s.width, s.height, w, THUMB_HEIGHT))
+                }
             }
+        } catch (e: IOException) {
+            Log.w(TAG, "No thumbnail for ${s.file.path}", e)
         }
         return out
     }
