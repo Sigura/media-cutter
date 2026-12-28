@@ -30,6 +30,12 @@ compose.desktop {
     application {
         mainClass = "com.mediacutter.desktop.MainKt"
 
+        // ProGuard's optimisation can write stack map frames that don't match the code it changed
+        // in large Compose functions: the JVM then throws VerifyError when that screen first opens.
+        buildTypes.release.proguard {
+            optimize.set(false)
+        }
+
         nativeDistributions {
             targetFormats(TargetFormat.Deb)
             packageName = "media-cutter"

@@ -17,7 +17,8 @@ set -euo pipefail
 #   ./build-deb.sh [OPTIONS]
 #
 # Options:
-#   --variant <type>    Build variant: debug (default) or release (ProGuard)
+#   --variant <type>    Build variant: debug (default) or release (ProGuard; every
+#                       class in the package is then verified)
 #   --module <dir>      Gradle module of the desktop app (default: desktop)
 #   --clean             Run the module's clean task before building
 #   --refresh-deps      Download dependencies again (after a download failed and
@@ -453,6 +454,78 @@ cp "$DEB_SRC" "$DEB_DST"
 info "Package ready: ${DEB_DST}"
 
 # =============================================================================
+# RELEASE: VERIFY THE CLASSES
+# =============================================================================
+# ProGuard rewrites the bytecode, and a class it broke fails only when the JVM first links it,
+# which can be a screen the smoke test never opens. Every class in the package is linked here
+# without running its static initialiser.
+if [[ "$VARIANT" == "release" ]]; then
+    header "Verifying the packaged classes"
+    VERIFY_DIR="$(mktemp -d)"
+    dpkg-deb -x "$DEB_DST" "$VERIFY_DIR/root"
+    APP_JARS=("$VERIFY_DIR/root/$(dirname "$(dirname "${LAUNCHER#./}")")"/lib/app/*.jar)
+    cat >"$VERIFY_DIR/VerifyClasses.java" <<'EOF'
+import java.io.File;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.util.*;
+import java.util.jar.*;
+
+public class VerifyClasses {
+    public static void main(String[] args) throws Exception {
+        URL[] urls = new URL[args.length];
+        Set<String> names = new TreeSet<>();
+        for (int i = 0; i < args.length; i++) {
+            urls[i] = new File(args[i]).toURI().toURL();
+            try (JarFile jar = new JarFile(args[i])) {
+                for (Enumeration<JarEntry> e = jar.entries(); e.hasMoreElements(); ) {
+                    String n = e.nextElement().getName();
+                    if (n.endsWith(".class") && !n.startsWith("META-INF/") && !n.endsWith("module-info.class"))
+                        names.add(n.substring(0, n.length() - 6).replace('/', '.'));
+                }
+            }
+        }
+        List<String> broken = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        try (URLClassLoader loader = new URLClassLoader(urls, ClassLoader.getPlatformClassLoader())) {
+            for (String n : names) {
+                try {
+                    // getDeclaredMethods links the class, and so verifies it; initialize=false keeps <clinit> from running.
+                    Class.forName(n, false, loader).getDeclaredMethods();
+                } catch (VerifyError | ClassFormatError e) {
+                    broken.add(n + ": " + e);
+                } catch (LinkageError e) {
+                    // A class that refers to an optional library that isn't packaged: it can't be checked.
+                    missing.add(n + ": " + e);
+                }
+            }
+        }
+        System.out.println("Classes checked: " + names.size());
+        if (!missing.isEmpty()) {
+            System.out.println("Not checked, they refer to classes that aren't in the package: " + missing.size());
+            missing.stream().limit(5).forEach(m -> System.out.println("    " + m));
+        }
+        if (!broken.isEmpty()) {
+            System.out.println("Broken classes: " + broken.size());
+            broken.forEach(b -> System.out.println("    " + b));
+            System.exit(1);
+        }
+    }
+}
+EOF
+    if ! java "$VERIFY_DIR/VerifyClasses.java" "${APP_JARS[@]}"; then
+        rm -rf "$VERIFY_DIR"
+        error "The release package has classes the JVM rejects (VerifyError or ClassFormatError)."
+        fix "ProGuard changed bytecode it shouldn't have. Keep optimisation off in the module's
+           compose.desktop { application { buildTypes.release.proguard { optimize.set(false) } } },
+           or add a -keep rule for the classes listed above."
+        exit 1
+    fi
+    rm -rf "$VERIFY_DIR"
+    success "Every packaged class links"
+fi
+
+# =============================================================================
 # OPTIONAL: SMOKE TEST
 # =============================================================================
 if $DO_SMOKE; then
@@ -525,12 +598,21 @@ if $DO_INSTALL; then
     # apt needs a path with a slash to treat the argument as a file; --reinstall replaces the same version.
     # An older install can still have the commit hash in its version, and 0.1.0+<hash>-1 sorts above 0.1.0-1.
     INSTALL_START=$(date +%s)
-    "${SUDO[@]}" apt-get install -y --reinstall --allow-downgrades "$DEB_DST" || {
+    # apt's last line on failure is only "dpkg returned an error code": its output is kept to show the reason.
+    APT_LOG="$(mktemp)"
+    "${SUDO[@]}" apt-get install -y --reinstall --allow-downgrades "$DEB_DST" 2>&1 | tee "$APT_LOG" || {
         # apt also fails when another package can't be configured (e.g. a DKMS module for a new
         # kernel). A failed reinstall of the same version leaves the old copy "installed", so the
         # file list must also have been written by this run.
         PKG_LIST="/var/lib/dpkg/info/${PKG_NAME}.list"
-        if [[ "$(dpkg-query -W -f='${Status} ${Version}' "$PKG_NAME" 2>/dev/null)" == "install ok installed ${PKG_VERSION}" \
+        PKG_STATE="$(dpkg-query -W -f='${Status} ${Version}' "$PKG_NAME" 2>/dev/null || true)"
+        APT_REASONS="$(grep -E -A2 '^(E: |dpkg: )' "$APT_LOG" | head -30 || true)"
+        rm -f "$APT_LOG"
+        echo ""
+        error "What apt and dpkg reported:"
+        sed 's/^/    /' <<<"${APT_REASONS:-(no E: or dpkg: lines; the full output is above)}"
+        info "Package state now: ${PKG_NAME} ${PKG_STATE:-not installed}"
+        if [[ "$PKG_STATE" == "install ok installed ${PKG_VERSION}" \
               && -f "$PKG_LIST" && $(stat -c %Y "$PKG_LIST") -ge $INSTALL_START ]]; then
             warn "apt reported errors, but ${PKG_NAME} ${PKG_VERSION} is installed."
             warn "The errors come from other packages dpkg could not configure."
@@ -546,6 +628,7 @@ if $DO_INSTALL; then
            • Inspect the package:  dpkg-deb --info ${DEB_DST}"
         exit 1
     }
+    rm -f "$APT_LOG"
     success "${PKG_NAME} ${PKG_VERSION} installed: start it from the applications menu or with ${LAUNCHER#.}"
 fi
 
