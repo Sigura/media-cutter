@@ -39,7 +39,7 @@ compose.desktop {
             vendor = "Sigura"
             linux {
                 debMaintainer = "adudnik@gmail.com"
-                debPackageVersion = "0.1.0+" + (project.findProperty("gitHash") as? String ?: "dev")
+                debPackageVersion = "0.1.0"
                 menuGroup = "AudioVideo"
                 appCategory = "video"
                 shortcut = true

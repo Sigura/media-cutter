@@ -358,10 +358,7 @@ else
     DEB_DIR="${MODULE}/build/compose/binaries/main/deb"
 fi
 
-GIT_HASH=$(git -C "$PROJECT_DIR" rev-parse --short=7 HEAD 2>/dev/null || echo "dev")
-info "Git hash: ${GIT_HASH}"
-
-GRADLE_ARGS=(-PgitHash="$GIT_HASH" --no-daemon --warning-mode=all --build-cache)
+GRADLE_ARGS=(--no-daemon --warning-mode=all --build-cache)
 $CI_MODE && GRADLE_ARGS+=(--console=plain)
 $DO_REFRESH && GRADLE_ARGS+=(--refresh-dependencies)
 
@@ -447,9 +444,9 @@ fi
 
 RELEASE_DIR="./release"
 mkdir -p "$RELEASE_DIR"
-# The file name leaves out the commit hash in the version (0.1.0+<hash>-1), so each build
-# replaces the last one. Both variants have the same name and version, so the debug file is marked.
-DEB_DST="${RELEASE_DIR}/${PKG_NAME}_${PKG_VERSION%%+*}_${PKG_ARCH}"
+# The file name leaves out the Debian revision jpackage adds (0.1.0-1). Both variants have the
+# same name and version, so the debug file is marked.
+DEB_DST="${RELEASE_DIR}/${PKG_NAME}_${PKG_VERSION%-*}_${PKG_ARCH}"
 [[ "$VARIANT" == "debug" ]] && DEB_DST+="-debug"
 DEB_DST+=".deb"
 cp "$DEB_SRC" "$DEB_DST"
@@ -526,7 +523,7 @@ success ".deb built successfully: ${DEB_DST}"
 if $DO_INSTALL; then
     header "Installing ${PKG_NAME} with apt"
     # apt needs a path with a slash to treat the argument as a file; --reinstall replaces the same version.
-    # The version ends in the commit hash, which doesn't sort by age, so a newer build can look older.
+    # An older install can still have the commit hash in its version, and 0.1.0+<hash>-1 sorts above 0.1.0-1.
     INSTALL_START=$(date +%s)
     "${SUDO[@]}" apt-get install -y --reinstall --allow-downgrades "$DEB_DST" || {
         # apt also fails when another package can't be configured (e.g. a DKMS module for a new
