@@ -21,8 +21,10 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // No release keystore yet: sign with the debug key so the APK installs.
-            signingConfig = signingConfigs.getByName("debug")
+            // Unsigned by default: build-apk.sh signs it with the shared release key.
+            if (project.findProperty("mediacutter.debugKey") == "true") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 
