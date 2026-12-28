@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -234,7 +235,7 @@ class DesktopSaves(
                 messages.show(UiMessage("Couldn't write ${target.name}", long = true))
             }
             else -> {
-                messages.show(UiMessage("Saved ${target.name}", long = true))
+                messages.show(saved("Saved ${target.name}", target))
                 onSaved(target)
             }
         }
@@ -291,6 +292,32 @@ class DesktopSaves(
         return cancelled
     }
 
+    private fun saved(text: String, file: File) = UiMessage(text, actionLabel = "Show in folder", long = true, onAction = { showInFolder(file) })
+
+    /** The file manager's window on [file]'s folder with it selected (Dolphin, Nautilus, Thunar, … all take FileManager1). */
+    private fun showInFolder(file: File) {
+        scope.launch {
+            val shown = withContext(Dispatchers.IO) {
+                val dbus = Ffmpeg.find("dbus-send") ?: return@withContext false
+                // dbus-send splits an array at commas, so they are escaped like the rest of the URI.
+                val uri = file.toPath().toUri().toString().replace(",", "%2C")
+                try {
+                    val p = ProcessBuilder(
+                        dbus, "--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "--type=method_call",
+                        "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems", "array:string:$uri", "string:",
+                    ).redirectOutput(ProcessBuilder.Redirect.DISCARD).redirectError(ProcessBuilder.Redirect.DISCARD).start()
+                    val done = p.waitFor(10, TimeUnit.SECONDS)
+                    if (!done) p.destroy()
+                    done && p.exitValue() == 0
+                } catch (e: IOException) {
+                    Log.w(TAG, "Can't ask the file manager to show ${file.path}", e)
+                    false
+                }
+            }
+            if (!shown) messages.show("Couldn't show ${file.name} in the file manager")
+        }
+    }
+
     private fun unwritable(target: File) = target.parentFile?.canWrite() == false
 
     /** Why a save failed; a folder that can't be written to is the usual reason, as on Android. */
@@ -313,7 +340,7 @@ class DesktopSaves(
         }
         if (!r.replaceOriginal) {
             onSaved(target, false)
-            messages.show(UiMessage("Saved ${target.name}$how", long = true))
+            messages.show(saved("Saved ${target.name}$how", target))
             return
         }
         val replaced = withContext(Dispatchers.IO) {
@@ -324,7 +351,7 @@ class DesktopSaves(
         }
         if (replaced == null) {
             onSaved(target, false)
-            messages.show(UiMessage("Saved ${target.name}$how; the original couldn't be moved to the trash", long = true))
+            messages.show(saved("Saved ${target.name}$how; the original couldn't be moved to the trash", target))
             return
         }
         val (ticket, final) = replaced
