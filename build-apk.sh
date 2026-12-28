@@ -38,8 +38,8 @@ set -euo pipefail
 #     numbered build-tools folder signs it (passwords via env:, never on the
 #     command line) and `apksigner verify` checks it:
 #     release/media-cutter-release.apk
-#   • Without the key settings: release/media-cutter-release-unsigned.apk with
-#     a warning, and --install is refused before the build starts.
+#   • Without the key settings: falls back to the debug key (as --debug-key)
+#     with a warning.
 #
 # Examples:
 #   ./build-apk.sh                                  # debug build
@@ -169,7 +169,7 @@ fi
 VARIANT="$VARIANT_LOWER"
 
 # ── Release signing ─────────────────────────────────────────────────────────
-# none (debug variant) | debug-key | shared | unsigned
+# none (debug variant) | debug-key | shared
 SIGNING="none"
 if [[ "$VARIANT" == "release" ]]; then
     if $USE_DEBUG_KEY; then
@@ -194,12 +194,8 @@ if [[ "$VARIANT" == "release" ]]; then
             export PAGEPATCH_KEYSTORE_PASS
             SIGNING="shared"
         else
-            SIGNING="unsigned"
-            warn "No release key: neither PAGEPATCH_KEYSTORE nor ${SIGNING_ENV} — the APK will be unsigned."
-            if $DO_INSTALL; then
-                error "--install needs a signed APK. Provide the signing env, or use --debug-key."
-                exit 1
-            fi
+            SIGNING="debug-key"
+            warn "No release key: neither PAGEPATCH_KEYSTORE nor ${SIGNING_ENV} — signing with the debug key."
         fi
     fi
 fi
@@ -833,7 +829,7 @@ BUILD_DURATION=$((SECONDS - BUILD_START))
 # =============================================================================
 APK_DIR="app/build/outputs/apk/${VARIANT}"
 APK_SRC="${APK_DIR}/app-${VARIANT}.apk"
-if [[ "$SIGNING" == "shared" || "$SIGNING" == "unsigned" ]]; then
+if [[ "$SIGNING" == "shared" ]]; then
     APK_SRC="${APK_DIR}/app-${VARIANT}-unsigned.apk"
 fi
 
@@ -861,11 +857,6 @@ case "$SIGNING" in
         "$APKSIGNER" verify "$APK_DST"
         rm -f "$APK_SRC"
         info "Signature verified"
-        ;;
-    unsigned)
-        APK_DST="${RELEASE_DIR}/${APK_NAME}-${VARIANT}-unsigned.apk"
-        mv "$APK_SRC" "$APK_DST"
-        warn "APK is unsigned and will not install: ${APK_DST}"
         ;;
     *)
         mv "$APK_SRC" "$APK_DST"
