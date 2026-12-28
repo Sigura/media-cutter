@@ -447,8 +447,9 @@ fi
 
 RELEASE_DIR="./release"
 mkdir -p "$RELEASE_DIR"
-# Both variants have the same package name and version, so the debug file is marked.
-DEB_DST="${RELEASE_DIR}/$(basename "$DEB_SRC" .deb)"
+# The file name leaves out the commit hash in the version (0.1.0+<hash>-1), so each build
+# replaces the last one. Both variants have the same name and version, so the debug file is marked.
+DEB_DST="${RELEASE_DIR}/${PKG_NAME}_${PKG_VERSION%%+*}_${PKG_ARCH}"
 [[ "$VARIANT" == "debug" ]] && DEB_DST+="-debug"
 DEB_DST+=".deb"
 cp "$DEB_SRC" "$DEB_DST"
