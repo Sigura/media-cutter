@@ -86,8 +86,9 @@ private object TlColors {
     val hard = Color(0xFFFFFFFF)
     val soft = Color(0xCCFFFFFF)
     val user = Color(0xFF4FC3F7)
-    val removed = Color(0xB3000000)
+    val removed = Color(0x8C000000)
     val hatch = Color(0x66FF5A5A)
+    val removedEdge = Color(0xCCFF5A5A)
     val stub = Color(0xFF3A2224)
     val selected = Color(0xFF4FC3F7)
     val playhead = Color(0xFFFF5252)
@@ -302,6 +303,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
             if (l.isStub(i)) {
                 drawRect(TlColors.stub, Offset(x0, stripTop), Size(x1 - x0, stripPx))
                 hatch(x0, x1, stripTop, stripPx)
+                removedEdge(x0, x1, stripTop, stripPx)
                 continue
             }
             // Thumbnails: tiles of the source's aspect, each showing the frame at its centre.
@@ -324,6 +326,7 @@ fun Timeline(editor: CutEditor, thumbs: Thumbs, preview: Preview, zoom: Timeline
             if (s.removed) {
                 drawRect(TlColors.removed, Offset(x0, stripTop), Size(x1 - x0, stripPx))
                 hatch(x0, x1, stripTop, stripPx)
+                removedEdge(x0, x1, stripTop, stripPx)
             }
             if (s.label != GroupLabel.NONE && x1 - x0 > 36.dp.toPx()) {
                 val text = if (s.label == GroupLabel.STATIC) "static" else "blank"
@@ -452,6 +455,12 @@ private fun DrawScope.hatch(x0: Float, x1: Float, top: Float, h: Float) {
             x += stepPx
         }
     }
+}
+
+// An outline, so a removed block reads as a block next to its neighbour and not as empty strip.
+private fun DrawScope.removedEdge(x0: Float, x1: Float, top: Float, h: Float) {
+    val w = 1.5.dp.toPx()
+    drawRect(TlColors.removedEdge, Offset(x0 + w / 2, top + w / 2), Size((x1 - x0 - w).coerceAtLeast(1f), h - w), style = Stroke(w))
 }
 
 private fun DrawScope.boundary(x: Float, top: Float, h: Float, kind: BoundaryKind) {
