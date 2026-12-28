@@ -238,6 +238,12 @@ class MainActivity : ComponentActivity() {
         val mime = arrayOf("video/*", "image/gif", "image/webp", "image/png", "image/apng")
         val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = false) } }
         val pickAppend = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { openUri(it, append = true) } }
+        val pickCombine = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            when {
+                uris.size > 1 -> app.state.combine(uris)
+                uris.size == 1 -> openUri(uris[0], append = false)
+            }
+        }
         // The screen stays on while a save runs with the app in front.
         val saving = app.saves.busy
         DisposableEffect(saving) {
@@ -246,7 +252,7 @@ class MainActivity : ComponentActivity() {
         }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             when (val s = app.state.screen) {
-                Screen.Home -> Home(onOpen = { pick.launch(mime) })
+                Screen.Home -> Home(onOpen = { pick.launch(mime) }, onCombine = { pickCombine.launch(mime) })
                 is Screen.Opening -> Opening(s)
                 is Screen.Editing -> EditorHost(s.editor, onAppend = { pickAppend.launch(mime) })
                 is Screen.Combining -> CombineScreen(
@@ -296,7 +302,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Home(onOpen: () -> Unit) {
+    private fun Home(onOpen: () -> Unit, onCombine: () -> Unit) {
         val ctx = LocalContext.current
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Media Cutter", color = Color.White, fontSize = 24.sp)
@@ -318,6 +324,7 @@ class MainActivity : ComponentActivity() {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = onOpen) { Text("Open a file") }
+                OutlinedButton(onClick = onCombine) { Text("Combine files") }
                 OutlinedButton(onClick = { app.state.settingsOpen = true }) { Text("Settings") }
             }
             val drafts = app.state.drafts.list
@@ -330,16 +337,19 @@ class MainActivity : ComponentActivity() {
                     Text("Cuts in progress", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp))
                 }
                 items(drafts, key = { "d:" + it.sources[0].path }) { d ->
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .combinedClickable(onLongClick = { app.state.drafts.remove(d) }) { app.state.open(d.sources[0].path) }
-                            .padding(vertical = 10.dp),
-                    ) {
-                        Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            File(d.sources[0].path).parent.orEmpty() + " · " + dates.format(Date(d.time)),
-                            color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            Modifier.weight(1f)
+                                .combinedClickable(onLongClick = { app.state.drafts.remove(d) }) { app.state.open(d.sources[0].path) }
+                                .padding(vertical = 10.dp),
+                        ) {
+                            Text(File(d.sources[0].path).name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                File(d.sources[0].path).parent.orEmpty() + " · " + dates.format(Date(d.time)),
+                                color = Color(0xFF8C98A6), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(onClick = { app.state.drafts.remove(d) }) { Text("Forget") }
                     }
                 }
                 if (trashed.isNotEmpty()) item(key = "trash") {

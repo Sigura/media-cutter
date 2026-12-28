@@ -17,7 +17,7 @@ import java.io.File
 
 /**
  * Writes the clips of a video cut to [part] (MP4) with ffmpeg. Exact: each clip decoded from its
- * first frame to its last and re-encoded in one go (H.264, or HEVC with the setting), at the
+ * first frame to its last and re-encoded in one go (HEVC for an HEVC source, as Transformer keeps the source's codec, else H.264), at the
  * source's bitrate times *Quality*, with *Smooth seams* faded in by ffmpeg's blend. *No quality loss*: each clip stream-copied from its keyframe,
  * then the copies joined. [progress] gets 0..1 and returns true to cancel. Blocking.
  *
@@ -25,7 +25,7 @@ import java.io.File
  * keeps HDR too), and without *Smooth seams* (Android's seam effect leaves HDR alone). An ffmpeg
  * without libx265, or files that differ in HDR, get their HDR clips tone-mapped to SDR instead.
  */
-class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, private val hevc: Boolean) {
+class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>) {
     private val totalUs = ExportPlan.durationUs(clips)
 
     /** Returns a note for the saved message, or null. */
@@ -48,6 +48,7 @@ class FfmpegSave(private val r: SaveRequest, private val clips: List<Clip>, priv
     private fun encode(part: File, sound: Boolean, progress: (Float) -> Boolean): String? {
         val first = r.sources[clips[0].source]
         val (w, h) = displaySize(first)
+        val hevc = FfmpegVideoReader(first.path).info().mime == "video/hevc"
         val transfers = clips.map { it.source }.distinct().associateWith { FfmpegVideoReader(r.sources[it].path).hdrTransfer() }
         // HDR stays only when every clip has the same transfer; else the HDR clips are tone-mapped to SDR.
         val transfer = transfers.values.distinct().singleOrNull()

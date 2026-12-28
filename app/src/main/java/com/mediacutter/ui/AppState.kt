@@ -52,21 +52,18 @@ class AppState(private val app: MediaCutterApp) {
     private var openJob: Job? = null
 
     /** Opens [path] in the editor; a file that can't be edited says why and stays on the home screen. */
-    fun open(path: String, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
-        startOpen(File(path).name, path = path, copyOf = null, afterOpen, onFail)
+    fun open(path: String, onFail: ((String) -> Unit)? = null) =
+        startOpen(File(path).name, path = path, copyOf = null, onFail)
 
     /**
      * Opens a file the app can't reach by path: it is copied to the cache first (with progress and
      * Stop), and the cut is saved to shared storage. The copy is deleted when the editor closes.
      */
-    fun openCopy(uri: Uri, afterOpen: (() -> Unit)? = null, onFail: ((String) -> Unit)? = null) =
-        startOpen("…", path = null, copyOf = uri, afterOpen, onFail)
+    fun openCopy(uri: Uri, onFail: ((String) -> Unit)? = null) =
+        startOpen("…", path = null, copyOf = uri, onFail)
 
-    /**
-     * [afterOpen] runs once the editor shows the file (shared files appended to it); [onFail] gets
-     * why it can't be edited instead of the message at the bottom.
-     */
-    private fun startOpen(name: String, path: String?, copyOf: Uri?, afterOpen: (() -> Unit)?, onFail: ((String) -> Unit)?) {
+    /** [onFail] gets why the file can't be edited instead of the message at the bottom. */
+    private fun startOpen(name: String, path: String?, copyOf: Uri?, onFail: ((String) -> Unit)?) {
         val fail = { text: String -> if (onFail != null) onFail(text) else app.messages.show(text) }
         openJob?.cancel()
         closeEditor()
@@ -125,7 +122,6 @@ class AppState(private val app: MediaCutterApp) {
                     if (c != null) copies.add(c)
                     screen = Screen.Editing(editor)
                     if (draft != null && draft.sources.size > 1) drafts.restore(editor, draft) { appended?.invoke() }
-                    afterOpen?.invoke()
                 }
             }
         }

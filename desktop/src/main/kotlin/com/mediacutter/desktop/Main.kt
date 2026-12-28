@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.DragData
@@ -114,7 +115,7 @@ private class DesktopApp {
     val settings = DesktopSettings()
     val messages = Messages()
     val trash = DesktopTrash.home()
-    val saves = DesktopSaves(scope, messages, trash, File(Dirs.data, "saving"), hevc = { settings.value.value.hevc })
+    val saves = DesktopSaves(scope, messages, trash, File(Dirs.data, "saving"))
 
     /** Puts a replaced original back from the trash. */
     fun restore(t: DesktopTrash.Ticket) {
@@ -167,7 +168,7 @@ private class DesktopApp {
     val cuts = CutsInProgress(scope, drafts, meta, messages, videoReader)
     private var openJob: Job? = null
 
-    fun open(file: File, afterOpen: ((CutEditor) -> Unit)? = null) {
+    fun open(file: File) {
         openJob?.cancel()
         closeEditor()
         closeCombine()
@@ -199,7 +200,6 @@ private class DesktopApp {
                     )
                     screen = Screen.Editing(editor)
                     if (draft != null && draft.sources.size > 1) cuts.restore(editor, draft) { appended?.invoke() }
-                    afterOpen?.invoke(editor)
                 }
             }
         }
@@ -477,10 +477,16 @@ private fun FrameWindowScope.Root(app: DesktopApp) {
             Screen.Home -> Home(
                 app,
                 onOpen = { chooseFile("Open a video or animation")?.let(app::open) },
-                onCombine = { chooseFiles("Choose the files to combine").takeIf { it.size > 1 }?.let(app::combine) },
+                onCombine = {
+                    val files = chooseFiles("Choose the files to combine")
+                    when {
+                        files.size > 1 -> app.combine(files)
+                        files.size == 1 -> app.open(files[0])
+                    }
+                },
             )
             is Screen.Opening -> Opening(app, s)
-            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { chooseFile("Add a file")?.let { app.append(s.editor, listOf(it)) } })
+            is Screen.Editing -> EditorHost(app, s.editor, onAppend = { app.append(s.editor, chooseFiles("Add files")) })
             is Screen.Combining -> {
                 val c = s.session
                 CombineScreen(
@@ -567,6 +573,7 @@ private fun Home(app: DesktopApp, onOpen: () -> Unit, onCombine: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun Opening(app: DesktopApp, s: Screen.Opening) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -575,8 +582,10 @@ private fun Opening(app: DesktopApp, s: Screen.Opening) {
         LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
         TextButton(onClick = app::cancelOpening) { Text("Stop") }
     }
+    BackHandler(onBack = app::cancelOpening)
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -621,6 +630,7 @@ private fun EditorHost(app: DesktopApp, editor: CutEditor, onAppend: () -> Unit)
             }
         }, onDismiss = { saving = false })
     }
+    BackHandler { app.closeEditor() }
     app.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
         AppendDialog(
             ch.files.singleOrNull()?.name ?: "${ch.files.size} files", ch.analysis, ch.addRefused,

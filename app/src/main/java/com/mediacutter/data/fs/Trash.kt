@@ -2,6 +2,7 @@ package com.mediacutter.data.fs
 
 import android.content.Context
 import android.util.Log
+import com.mediacutter.domain.SaveNames
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,13 +57,7 @@ class Trash(context: Context) {
             return null
         }
         val orig = File(t.original)
-        var dest = orig
-        var n = 1
-        while (dest.exists()) {
-            val tag = if (n == 1) "original" else "original-$n"
-            dest = File(orig.parentFile, "${orig.nameWithoutExtension}.$tag" + (if (orig.extension.isEmpty()) "" else ".${orig.extension}"))
-            n++
-        }
+        val dest = File(orig.parentFile, SaveNames.restoreName(orig.name) { File(orig.parentFile, it).exists() })
         if (!src.renameTo(dest)) return null
         forget(t)
         cleanupDir(src.parentFile)

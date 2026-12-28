@@ -10,7 +10,7 @@
 | --- | --- |
 | Videos the device or the bundled FFmpeg decoders can play (mp4, mkv, webm, avi, ts, …) | ✅ |
 | Animated GIF, WebP and APNG | ✅ |
-| *Open a file* on the home screen; *Open with*, *Edit* and *Share* from other apps (Media Viewer, file managers, galleries); PNG and WebP only under *Edit* and *Share* | ✅ |
+| *Open a file* and *Combine files* on the home screen; *Open with*, *Edit* and *Share* from other apps (Media Viewer, file managers, galleries); PNG and WebP only under *Edit* and *Share* | ✅ |
 | Several shared files (or *Open with* several): *Combine* side by side (best with 2–4 portrait files filling a 16:9 row; files that break a rule get a warning, not a lock; the row height can be typed in or set to the smallest file's or the screen's) or one after another, both offered with one preselected, with the losses of each plan and a quality-loss score; files can be removed or dragged into another order; the result opens in the editor, or, when another app opened them, the app goes back to it | ◐ output not checked on a device |
 | Files without a path (picker, cloud, other apps' storage): copied to the cache with progress, saved to `Movies/MediaCutter` or `Pictures/MediaCutter`, no draft | ◐ not checked on a device |
 | *Edit* from another app returns the saved file to it | ◐ not checked with Google Photos, Samsung Gallery or Files |
@@ -85,7 +85,7 @@ The editor, the scenes, Combine and the settings are the Android app's, from `:s
 | --- | --- |
 | Videos through ffmpeg and ffprobe on the `PATH`: frame table, analysis, preview with sound; without ffmpeg the home screen says so and animations still open | ✅ |
 | *Open a file*, *Combine files*, files dropped on the window (one opens, several go to *Combine*, on the editor the append question), *Open with* from the file manager (several files go to *Combine*) | ◐ drag and drop and *Open with* not checked on a desktop |
-| Saves through ffmpeg: *Exact* (H.264, or HEVC when chosen and libx265 is there), *No quality loss* (stream copy), *Without sound*, *Smooth seams*, *Each kept block as its own file* | ✅ checked against the source files |
+| Saves through ffmpeg: *Exact* (HEVC for an HEVC source when libx265 is there, as on Android; else H.264), *No quality loss* (stream copy), *Without sound*, *Smooth seams*, *Each kept block as its own file* | ✅ checked against the source files |
 | HDR kept as 10-bit HEVC when every clip has the same transfer; otherwise tone-mapped to SDR, and the message says which | ✅ |
 | A failed save offers *Save exact* or *Save without sound*, as on Android | ◐ buttons not checked on a desktop |
 | *Replace original*: the original goes to the FreeDesktop.org trash of its own disk; *Replaced originals* on the home screen for 7 days, with *Restore* | ◐ list and *Restore* not checked on a desktop |

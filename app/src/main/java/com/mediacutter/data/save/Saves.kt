@@ -189,7 +189,8 @@ class Saves(
     private fun saveVideo(r: SaveRequest, onSaved: OnSaved) {
         val clips = ExportPlan.clips(r.cut, r.tables::get, r.keyframes)
         if (clips.isEmpty()) {
-            messages.show("Everything is removed: there is nothing to save")
+            if (r.cut.segments.all { it.removed }) messages.show("Everything is removed: there is nothing to save")
+            else offerExact(r, "No kept block reaches a keyframe: save it exact instead", onSaved)
             return
         }
         launchReading(r.sources) { runVideo(r, clips, onSaved) }
@@ -398,7 +399,7 @@ class Saves(
         if (replaced == null) {
             val uri = Paths.scan(context, target.path)[0]
             onSaved(target, uri, false)
-            messages.show(UiMessage("Saved ${target.name}; the original couldn't be moved to the trash", long = true))
+            messages.show(UiMessage("Saved ${target.name}$how; the original couldn't be moved to the trash", long = true))
             return
         }
         val (ticket, final) = replaced

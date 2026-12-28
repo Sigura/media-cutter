@@ -1,16 +1,11 @@
 package com.mediacutter.desktop
 
-import com.mediacutter.data.CutSettings
-import com.mediacutter.data.SaveMode
+import com.mediacutter.data.SettingsStore
+import com.mediacutter.data.StoredSettings
 import com.mediacutter.data.fs.Drafts
 import com.mediacutter.data.fs.Log
 import com.mediacutter.data.fs.SourceKey
 import com.mediacutter.data.fs.TAG
-import com.mediacutter.domain.DatasetClips
-import com.mediacutter.domain.Quality
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
 import java.util.Properties
@@ -26,37 +21,24 @@ object Dirs {
 }
 
 /** The editor's settings in the Java preferences (~/.java/.userPrefs), with the Android app's keys. */
-class DesktopSettings {
-    private val prefs = Preferences.userRoot().node("media-cutter")
-    private val _value = MutableStateFlow(
-        CutSettings(
-            sensitivity = prefs.getFloat("sensitivity", 0.5f),
-            limitSec = prefs.getFloat("limitSec", 5f).toDouble(),
-            minSec = prefs.getFloat("minSec", 0f).toDouble(),
-            hideRemoved = prefs.getBoolean("hideRemoved", false),
-            saveMode = if (prefs.get("saveMode", null) == SaveMode.KEYFRAMES.name) SaveMode.KEYFRAMES else SaveMode.EXACT,
-            quality = Quality.entries.firstOrNull { it.name == prefs.get("quality", null) } ?: Quality.SAME,
-            clipFrames = prefs.getInt("clipFrames", DatasetClips.FRAMES),
-            clipsPerFile = prefs.getInt("clipsPerFile", DatasetClips.PER_FILE),
-            hevc = prefs.getBoolean("hevc", false),
-            lossyGif = prefs.getBoolean("lossyGif", false),
-        ),
-    )
-    val value: StateFlow<CutSettings> = _value.asStateFlow()
+class DesktopSettings : StoredSettings(JavaPrefsStore(Preferences.userRoot().node("media-cutter")))
 
-    fun update(f: (CutSettings) -> CutSettings) {
-        val s = f(_value.value)
-        _value.value = s
-        prefs.putFloat("sensitivity", s.sensitivity)
-        prefs.putFloat("limitSec", s.limitSec.toFloat())
-        prefs.putFloat("minSec", s.minSec.toFloat())
-        prefs.putBoolean("hideRemoved", s.hideRemoved)
-        prefs.put("saveMode", s.saveMode.name)
-        prefs.put("quality", s.quality.name)
-        prefs.putInt("clipFrames", s.clipFrames)
-        prefs.putInt("clipsPerFile", s.clipsPerFile)
-        prefs.putBoolean("hevc", s.hevc)
-        prefs.putBoolean("lossyGif", s.lossyGif)
+private class JavaPrefsStore(private val prefs: Preferences) : SettingsStore {
+    override fun getFloat(key: String, default: Float) = prefs.getFloat(key, default)
+    override fun getInt(key: String, default: Int) = prefs.getInt(key, default)
+    override fun getBoolean(key: String, default: Boolean) = prefs.getBoolean(key, default)
+    override fun getString(key: String): String? = prefs.get(key, null)
+
+    override fun write(values: Map<String, Any>) {
+        for ((k, v) in values) {
+            when (v) {
+                is Float -> prefs.putFloat(k, v)
+                is Int -> prefs.putInt(k, v)
+                is Boolean -> prefs.putBoolean(k, v)
+                is String -> prefs.put(k, v)
+                else -> throw IllegalArgumentException("$k: ${v.javaClass}")
+            }
+        }
     }
 }
 
