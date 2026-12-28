@@ -1,6 +1,7 @@
 [versions]
 agp = "8.9.2"
 kotlin = "2.1.20"
+compose-multiplatform = "1.8.2"
 coroutines = "1.10.1"
 compose-bom = "2025.04.01"
 activity = "1.10.1"
@@ -11,9 +12,14 @@ window = "1.3.0"
 # Prebuilt Media3 FFmpeg extension (Jellyfin build); 1.6.1+2 depends on Media3 1.7.1, so media3 above is 1.7.1.
 media3-ffmpeg = "1.6.1+2"
 junit = "4.13.2"
+# README screenshots (tools/readme-screenshots.sh): the real screens rendered on the JVM.
+robolectric = "4.15.1"
+roborazzi = "1.52.0"
 
 [libraries]
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+# Dispatchers.Main on the desktop (the Swing event thread Compose runs on).
+kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }
 
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "core-ktx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
@@ -25,6 +31,8 @@ compose-ui = { module = "androidx.compose.ui:ui" }
 compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 compose-material-icons = { module = "androidx.compose.material:material-icons-extended" }
+# The shared editor (:shared): BackHandler for Android and the desktop.
+compose-backhandler = { module = "org.jetbrains.compose.ui:ui-backhandler", version.ref = "compose-multiplatform" }
 compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
@@ -38,9 +46,14 @@ media3-ffmpeg = { module = "org.jellyfin.media3:media3-ffmpeg-decoder", version.
 androidx-window = { module = "androidx.window:window", version.ref = "window" }
 
 junit = { module = "junit:junit", version.ref = "junit" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+roborazzi = { module = "io.github.takahirom.roborazzi:roborazzi", version.ref = "roborazzi" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-library = { id = "com.android.library", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+compose-multiplatform = { id = "org.jetbrains.compose", version.ref = "compose-multiplatform" }

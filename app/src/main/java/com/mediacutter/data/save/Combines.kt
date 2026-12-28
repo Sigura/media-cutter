@@ -1,11 +1,6 @@
 package com.mediacutter.data.save
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Rect
 import android.net.Uri
 import android.opengl.GLES20
 import android.util.Log
@@ -43,9 +38,6 @@ import com.mediacutter.data.anim.WriteProgress
 import com.mediacutter.data.exportErrorText
 import com.mediacutter.data.fs.Paths
 import com.mediacutter.data.fs.TAG
-import com.mediacutter.data.media.Anim
-import com.mediacutter.data.media.AnimDecoder
-import com.mediacutter.data.media.Probed
 import com.mediacutter.domain.Combine
 import com.mediacutter.domain.CombineKind
 import com.mediacutter.domain.CombinePlan
@@ -57,24 +49,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.BufferedOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlin.math.roundToInt
-
-/** What *Combine* writes: [plan] of [inputs] to [target]. */
-data class CombineJob(
-    val inputs: List<Probed>,
-    val plan: CombinePlan,
-    val target: File,
-    /** Side by side: the input whose sound is kept, null for none. */
-    val audioFrom: Int?,
-    val hevc: Boolean,
-    val lossyGif: Boolean,
-)
 
 /**
  * Writes combined files: videos through a Media3 Transformer composition (one sequence per input
@@ -261,7 +239,7 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
                 stop.get()
             }
             val done = try {
-                withContext(Dispatchers.IO) { writeGif(job, part, progress) }
+                withContext(Dispatchers.IO) { writeCombinedGif(job, part, progress) }
                 true
             } catch (e: InterruptedException) {
                 false
@@ -273,55 +251,6 @@ class Combines(private val context: Context, private val scope: CoroutineScope, 
                 saves.running.remove(task)
             }
             if (done) finish(part, target, onSaved) else withContext(Dispatchers.IO) { part.delete() }
-        }
-    }
-
-    /** Composes every output frame on a transparent canvas: the row's frames side by side, or each input's frames in its rect. */
-    private fun writeGif(job: CombineJob, part: File, progress: WriteProgress) {
-        val plan = job.plan
-        val out = Bitmap.createBitmap(plan.width, plan.height, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        val pixels = IntArray(plan.width * plan.height)
-        val frames = job.inputs.map { Bitmap.createBitmap(it.anim!!.width, it.anim.height, Bitmap.Config.ARGB_8888) }
-        val decoders = arrayOfNulls<AnimDecoder>(job.inputs.size)
-        fun decoder(i: Int) = decoders[i] ?: Anim.open(job.inputs[i].file, job.inputs[i].anim!!).also { decoders[i] = it }
-        fun draw(i: Int) {
-            val d = decoder(i)
-            if (!d.next()) throw IOException("${job.inputs[i].file.name} ended early")
-            val b = frames[i]
-            b.setPixels(d.canvas, 0, b.width, 0, 0, b.width, b.height)
-            val p = plan.placements[i]
-            canvas.drawBitmap(b, null, Rect(p.x, p.y, p.x + p.width, p.y + p.height), paint)
-        }
-        fun pixels(): IntArray = pixels.also { out.getPixels(it, 0, plan.width, 0, 0, plan.width, plan.height) }
-        try {
-            BufferedOutputStream(FileOutputStream(part)).use { o ->
-                if (plan.layout == Layout.SIDE_BY_SIDE) {
-                    val delayCs = (100 / plan.fps!!).roundToInt()
-                    GifWriter.writeFrames(plan.width, plan.height, plan.frames!!, o, progress, job.lossyGif) {
-                        out.eraseColor(Color.TRANSPARENT)
-                        job.inputs.indices.forEach(::draw)
-                        pixels() to delayCs
-                    }
-                } else {
-                    val order = job.inputs.flatMapIndexed { i, p -> p.anim!!.delaysMs.indices.map { i to it } }
-                    GifWriter.writeFrames(plan.width, plan.height, order.size, o, progress, job.lossyGif) { k ->
-                        val (i, f) = order[k]
-                        if (i > 0 && f == 0) {
-                            decoders[i - 1]?.close()
-                            decoders[i - 1] = null
-                        }
-                        out.eraseColor(Color.TRANSPARENT)
-                        draw(i)
-                        pixels() to (job.inputs[i].anim!!.delaysMs[f] + 5) / 10
-                    }
-                }
-            }
-        } finally {
-            decoders.forEach { it?.close() }
-            frames.forEach { it.recycle() }
-            out.recycle()
         }
     }
 

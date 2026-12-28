@@ -16,7 +16,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 
-const val TAG = "MediaCutter"
 
 /**
  * File paths for URIs handed to the app (todo §13.1): the cut is saved next to its source, so the

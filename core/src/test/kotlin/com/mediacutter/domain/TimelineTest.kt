@@ -102,6 +102,9 @@ class TimelineTest {
         assertEquals("anim.cut-03.gif", SaveNames.partName("anim.gif", "gif", 3, 2) { false })
         assertEquals("anim.cut-03-2.gif", SaveNames.partName("anim.gif", "gif", 3, 2) { it == "anim.cut-03.gif" })
         assertEquals("anim", SaveNames.baseOf("anim.cut-03-2.gif"))
+        assertEquals("clip.mp4", SaveNames.restoreName("clip.mp4") { false })
+        assertEquals("clip.original-2.mp4", SaveNames.restoreName("clip.mp4", setOf("clip.mp4", "clip.original.mp4")::contains))
+        assertEquals("clip.original", SaveNames.restoreName("clip") { it == "clip" })
     }
 
     @Test

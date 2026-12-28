@@ -4,6 +4,17 @@
 
 Package `com.mediacutter`, one activity, Jetpack Compose, Media3 1.7.1. No DI framework: `MediaCutterApp` builds the few long-lived objects by hand, as in Media Viewer.
 
+## Modules
+
+| Module | What it holds |
+| --- | --- |
+| `:core` | Pure Kotlin/JVM with no Android or Compose: `domain/` and the animated containers in `data/anim/` |
+| `:shared` | Kotlin Multiplatform (Android and desktop): the editor and Combine screens, `CutEditor`, `CutsInProgress`, `SettingsScreen`, `Sources`, `AnimDecoder`, `Thumbs`, `CombineProbe`, `MetaStore`, the animated saves. Platform code is a few `expect` functions: images (`Images.android.kt` / `Images.desktop.kt`, Skia's WebP encoder on the desktop), logging, key repeat, screen height |
+| `:app` | The Android app: activity, Media3 playback and saves, foreground service, MediaStore and the trash, crash activity |
+| `:desktop` | The Linux app, below |
+
+The packages in the table below keep their names across the modules.
+
 ## Layers
 
 | Package | What it holds |
@@ -45,8 +56,17 @@ A file with no path (`Paths.fromUri` knows `file://`, the external storage, medi
 
 *Each kept block as its own file* runs one save per block, one after another; cancelling one stops the rest.
 
+## Desktop
+
+`:desktop` is a Compose for Desktop app (`com.mediacutter.desktop`). `Main.kt` holds `DesktopApp` (screens, opening, the append question, drops, Combine) and the window; `Crashes.kt` the crash handler and screen; `FileInput.kt` the file choosers and dropped URIs.
+
+- **Video** goes through the ffmpeg and ffprobe programs (`video/Ffmpeg.kt`). `FfmpegVideoReader` gives the shared code a video's frame table (ffprobe packet times and keyframe flags) and its 64×64 grey frames; `FfmpegPlayer` decodes the preview and plays the sound through `AudioOut`. `FfmpegSave` writes a cut: *Exact* reads each clip as its own input and joins them with `concat` in one filter graph, with `blend` over a difference PNG per seam for *Smooth seams*; *No quality loss* copies each clip's streams into a pieces folder and concatenates them. HDR stays HDR as 10-bit HEVC when every clip has the same transfer, or is tone-mapped (zscale + hable). `FfmpegCombine` writes Combine's videos with overlays or concat.
+- **Saves** (`DesktopSaves`) run in the app scope, write `.part` files listed in `saving/<pid>.txt` (the next start deletes those of a process that is gone), and offer the Android app's retries. `DesktopTrash` follows the FreeDesktop.org trash spec: a replaced original on the home trash's file system goes there, one on another file system to `.Trash/$uid` or `.Trash-$uid` at its top. The list for *Restore* is `replaced.txt`.
+- **State** (`Stores.kt`): drafts as properties files, settings in the Java preferences with the Android app's keys, folders under the XDG data and cache homes.
+- **Packaging**: jpackage builds the .deb with its own runtime. Its menu entry is then replaced by `packaging/media-cutter.desktop`, which passes every file (`%F`) and lists the types the app opens, because jpackage's own file associations leave out `%F` and redefine system types such as `image/png`.
+
 ## Builds and checks
 
-The real build is Gradle: `./gradlew assembleDebug testDebugUnitTest lintDebug`, run by `.github/workflows/build.yml` on every push, which keeps the debug APK as an artifact. `tools/make-test-videos.sh` writes test videos with the frame number burned in for the device checks.
+The real build is Gradle: `./gradlew assembleDebug testDebugUnitTest lintDebug`, run by `.github/workflows/build.yml` on every push, which keeps the debug APK as an artifact. The same workflow builds the release .deb with `./build-deb.sh --ci --variant release --smoke-test` (started once under Xvfb) and keeps it as an artifact too. `tools/make-test-videos.sh` writes test videos with the frame number burned in for the device checks.
 
 `tools/pure-tests.sh` compiles `domain/` and the container code with kotlinc and runs the JUnit tests. `tools/typecheck/run.sh` type-checks the whole app against Robolectric's `android-all`, the desktop Compose jars and hand-written stubs in `tools/typecheck/stubs` for Google-only libraries (Media3, activity, lifecycle, androidx.window, …). Android-only Compose APIs that desktop Compose lacks get shims in `tools/typecheck/stubs/platform`.
