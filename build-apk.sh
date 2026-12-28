@@ -904,7 +904,8 @@ if $DO_INSTALL; then
     fi
 
     # Check if device is connected
-    DEVICES=$("$ADB" devices | tail -n +2 | grep -v '^$' | wc -l)
+    # grep -c exits 1 when it counts 0, which set -e with pipefail would end the script on.
+    DEVICES=$("$ADB" devices | tail -n +2 | grep -cv '^$' || true)
     if [[ "$DEVICES" -eq 0 ]]; then
         error "No Android device/emulator connected."
         fix "Connect a device via USB or start an emulator:
