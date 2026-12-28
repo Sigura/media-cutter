@@ -526,8 +526,9 @@ success ".deb built successfully: ${DEB_DST}"
 if $DO_INSTALL; then
     header "Installing ${PKG_NAME} with apt"
     # apt needs a path with a slash to treat the argument as a file; --reinstall replaces the same version.
+    # The version ends in the commit hash, which doesn't sort by age, so a newer build can look older.
     INSTALL_START=$(date +%s)
-    "${SUDO[@]}" apt-get install -y --reinstall "$DEB_DST" || {
+    "${SUDO[@]}" apt-get install -y --reinstall --allow-downgrades "$DEB_DST" || {
         # apt also fails when another package can't be configured (e.g. a DKMS module for a new
         # kernel). A failed reinstall of the same version leaves the old copy "installed", so the
         # file list must also have been written by this run.
