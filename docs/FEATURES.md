@@ -84,7 +84,7 @@ The editor, the scenes, Combine and the settings are the Android app's, from `:s
 | Feature | Status |
 | --- | --- |
 | Videos through ffmpeg and ffprobe on the `PATH`: frame table, analysis, preview with sound; without ffmpeg the home screen says so and animations still open | ✅ |
-| *Open a file*, *Combine files*, files dropped on the window (one opens, several go to *Combine*, on the editor the append question), *Open with* from the file manager (several files go to *Combine*) | ◐ drag and drop and *Open with* not checked on a desktop |
+| *Open a file*, *Combine files*, files dropped on the window (one opens, several go to *Combine*, on the editor the append question), *Open with* from the file manager (several files go to *Combine*; with the app already open, the files go to its window), listed as a video editor | ◐ drag and drop and *Open with* not checked on a desktop |
 | Saves through ffmpeg: *Exact* (HEVC for an HEVC source when libx265 is there, as on Android; else H.264), *No quality loss* (stream copy), *Without sound*, *Smooth seams*, *Each kept block as its own file* | ✅ checked against the source files |
 | HDR kept as 10-bit HEVC when every clip has the same transfer; otherwise tone-mapped to SDR, and the message says which | ✅ |
 | A failed save offers *Save exact* or *Save without sound*, as on Android | ◐ buttons not checked on a desktop |
