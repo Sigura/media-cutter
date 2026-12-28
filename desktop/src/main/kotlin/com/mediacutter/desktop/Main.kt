@@ -393,7 +393,7 @@ private class DesktopApp {
 fun main(args: Array<String>) {
     Crashes.install(args)
     if (Crashes.hasPending()) return crashScreen()
-    if (SingleInstance.handOver(args.map(::File))) return
+    if (SingleInstance.handOverOrClaim(args.map(::File))) return
     val app = DesktopApp()
     app.cuts.refresh()
     app.scope.launch(Dispatchers.IO) {
