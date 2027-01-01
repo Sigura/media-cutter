@@ -21,12 +21,18 @@ import java.io.IOException
  * File paths for URIs handed to the app (todo §13.1): the cut is saved next to its source, so the
  * editor works on paths, with all-files access as in Media Viewer. Knows `file://`, Media Viewer's
  * FileProvider (`root-path`), the external storage, media and downloads documents providers and
- * MediaStore. A file with no path is copied to the cache ([copyToCache]). Blocking.
+ * MediaStore. A file with no path, or one this app can't read, is copied to the cache ([copyToCache]). Blocking.
  */
 object Paths {
     private const val MEDIA_VIEWER_FILES = "com.mediaviewer.files"
 
-    fun fromUri(context: Context, uri: Uri): String? {
+    fun fromUri(context: Context, uri: Uri): String? = pathOf(context, uri)?.takeIf { File(it).canRead() }
+
+    /**
+     * Without all-files access the path may exist but be closed to this app, while the URI's read grant still
+     * works: [fromUri] then gives null, so the file is read through the URI ([copyToCache]).
+     */
+    private fun pathOf(context: Context, uri: Uri): String? {
         when (uri.scheme) {
             "file" -> return uri.path
             "content" -> {}
