@@ -29,10 +29,11 @@ object Paths {
     fun fromUri(context: Context, uri: Uri): String? = pathOf(context, uri)?.takeIf { File(it).canRead() }
 
     /**
-     * Without all-files access the path may exist but be closed to this app, while the URI's read grant still
-     * works: [fromUri] then gives null, so the file is read through the URI ([copyToCache]).
+     * The path behind [uri], readable or not. Without all-files access the path may exist but be closed to this
+     * app, while the URI's read grant still works: [fromUri] then gives null, so the file is read through the URI
+     * ([copyToCache]) unless access is asked for first.
      */
-    private fun pathOf(context: Context, uri: Uri): String? {
+    fun pathOf(context: Context, uri: Uri): String? {
         when (uri.scheme) {
             "file" -> return uri.path
             "content" -> {}

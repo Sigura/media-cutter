@@ -72,6 +72,8 @@ class CutEditor(
      * reopen), no *Replace original*, and the cut is saved to [saveDir] in shared storage.
      */
     val isCopy: Boolean = false,
+    /** For a copy: the path of its original when it is known but closed to this app (no all-files access). */
+    val originalPath: String? = null,
     /** Where cuts are saved: next to the first source, or the shared folder for a copy. */
     val saveDir: File = first.file.absoluteFile.parentFile ?: File("/"),
 ) {
@@ -601,6 +603,15 @@ class CutEditor(
             } else {
                 drafts.remove(keys[0])
             }
+        }
+    }
+
+    /** Stores this cut as the draft of [file], which has the same content as the one edited: the original of a copy. */
+    fun draftFor(file: File): Job {
+        val c = cut
+        val p = current
+        return scope.launch(Dispatchers.IO) {
+            drafts.put(Drafts.Draft(listOf(SourceKey.of(file)), CutCodec.encode(c), p.source, p.frame, System.currentTimeMillis()))
         }
     }
 
