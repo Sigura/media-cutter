@@ -45,7 +45,13 @@ fun saveExtension(editor: CutEditor): String = if (editor.isVideo) "mp4" else ed
  * video, *Replace original*, and *Each kept block as its own file* (step 6).
  */
 @Composable
-fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean, smoothSeams: Boolean) -> Unit, onDismiss: () -> Unit) {
+fun SaveDialog(
+    editor: CutEditor,
+    onSave: (replaceOriginal: Boolean, eachBlock: Boolean, withoutSound: Boolean, smoothSeams: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    /** For a copy whose original is closed to the app: asks for access, so the original can be opened and replaced. */
+    onAllowAccess: (() -> Unit)? = null,
+) {
     @Suppress("UNUSED_VARIABLE") val v = editor.version
     var replace by remember { mutableStateOf(true) }
     var withoutSound by remember { mutableStateOf(false) }
@@ -106,6 +112,10 @@ fun SaveDialog(editor: CutEditor, onSave: (replaceOriginal: Boolean, eachBlock: 
                 }
                 if (editor.isCopy) {
                     Text("Saved to ${editor.saveDir.path}", fontSize = 12.sp, color = Color(0xFFB0BAC5), modifier = Modifier.padding(top = 8.dp))
+                    if (onAllowAccess != null) {
+                        Text("Replacing the original needs access to all files.", fontSize = 12.sp, color = Color(0xFFFFCC80), modifier = Modifier.padding(top = 8.dp))
+                        TextButton(onClick = onAllowAccess) { Text("Allow access") }
+                    }
                 } else {
                     Row(Modifier.fillMaxWidth().clickable(enabled = !eachBlock) { replace = !replace }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = replace && !eachBlock, onCheckedChange = null, enabled = !eachBlock, modifier = Modifier.padding(12.dp))

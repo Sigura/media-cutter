@@ -55,11 +55,26 @@ class AppState(private val app: MediaCutterApp) {
         startOpen(File(path).name, path = path, copyOf = null, onFail)
 
     /**
+     * Opens [path], the original of the copy [editor] edits, once the app may read it: the cut goes
+     * along as the original's draft, so *Replace original* becomes possible without losing the edit.
+     */
+    fun reopenOriginal(editor: CutEditor, path: String) {
+        app.appScope.launch {
+            if (!withContext(Dispatchers.IO) { File(path).canRead() }) {
+                app.messages.show("Still can't read ${File(path).name}")
+                return@launch
+            }
+            editor.draftFor(File(path)).join()
+            open(path)
+        }
+    }
+
+    /**
      * Opens a file the app can't reach by path: it is copied to the cache first (with progress and
      * Stop), and the cut is saved to shared storage. The copy is deleted when the editor closes.
      */
-    fun openCopy(uri: Uri, onFail: ((String) -> Unit)? = null) =
-        startOpen("…", path = null, copyOf = uri, onFail)
+    fun openCopy(uri: Uri, onFail: ((String) -> Unit)? = null, originalPath: String? = null) =
+        startOpen("…", path = originalPath, copyOf = uri, onFail)
 
     /** [onFail] gets why the file can't be edited instead of the message at the bottom. */
     private fun startOpen(name: String, path: String?, copyOf: Uri?, onFail: ((String) -> Unit)?) {
@@ -115,7 +130,7 @@ class AppState(private val app: MediaCutterApp) {
                     val c = copy
                     val editor = CutEditor(
                         app.appScope, app.meta, app.drafts, opened.source, opened.table, app.settings.value.value,
-                        onSettings = app.settings::update, draft = draft, isCopy = c != null,
+                        onSettings = app.settings::update, draft = draft, isCopy = c != null, originalPath = path.takeIf { c != null },
                         saveDir = if (c != null) Paths.publicDir(opened.source is Source.Video) else opened.source.file.absoluteFile.parentFile ?: File("/"),
                     )
                     if (c != null) copies.add(c)

@@ -100,6 +100,11 @@ class MainActivity : ComponentActivity() {
     private val app get() = application as MediaCutterApp
     private var hasAccess by mutableStateOf(false)
 
+    /** What waits for the answer to [askAccess]. */
+    private var accessAnswer: ((Boolean) -> Unit)? = null
+    private val allFilesAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { accessAnswered() }
+    private val storagePermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { accessAnswered() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // A crash whose screen couldn't open (the app was in the background): show it now.
@@ -137,6 +142,25 @@ class MainActivity : ComponentActivity() {
         Environment.isExternalStorageManager()
     } else {
         ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun accessAnswered() {
+        hasAccess = storageAccess()
+        accessAnswer?.also { accessAnswer = null }?.invoke(hasAccess)
+    }
+
+    /** Asks for access to all files (the storage permissions before Android 11); [then] gets whether it was given. */
+    private fun askAccess(then: (Boolean) -> Unit = {}) {
+        accessAnswer = then
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                allFilesAccess.launch(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (e: android.content.ActivityNotFoundException) {
+                allFilesAccess.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            storagePermissions.launch(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+        }
     }
 
     /** "Edit with" / "Open with" / "Share" from another app (Media Viewer among them). Several files at once go to *Combine*, in their order. */
@@ -210,14 +234,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Opens [uri], or appends it with [append]. */
-    fun openUri(uri: Uri, append: Boolean, fromOtherApp: Boolean = false) {
+    /**
+     * Opens [uri], or appends it with [append]. A file whose path is known but closed to the app asks for
+     * access first, on every open while access is missing: only its path lets *Replace original* work.
+     */
+    fun openUri(uri: Uri, append: Boolean, fromOtherApp: Boolean = false, accessAsked: Boolean = false) {
         app.appScope.launch {
-            val path = withContext(Dispatchers.IO) { Paths.fromUri(this@MainActivity, uri) }
+            val (known, path) = withContext(Dispatchers.IO) {
+                Paths.pathOf(this@MainActivity, uri).let { it to it?.takeIf { p -> File(p).canRead() } }
+            }
+            if (path == null && known != null && !append && !accessAsked && !storageAccess()) {
+                askAccess { openUri(uri, append, fromOtherApp, accessAsked = true) }
+                return@launch
+            }
             val onFail = if (fromOtherApp) ::refuse else null
             when {
                 path == null && append -> app.state.appendCopy(uri)
-                path == null -> app.state.openCopy(uri, onFail = onFail)
+                path == null -> app.state.openCopy(uri, onFail = onFail, originalPath = known)
                 append -> app.state.append(path)
                 else -> app.state.open(path, onFail = onFail)
             }
@@ -303,24 +336,12 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Home(onOpen: () -> Unit, onCombine: () -> Unit) {
-        val ctx = LocalContext.current
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Media Cutter", color = Color.White, fontSize = 24.sp)
             Text("Remove blocks of frames from a video, GIF, animated WebP or APNG and save the result next to it.", color = Color(0xFFB0BAC5))
             if (!hasAccess) {
                 Text("To save a cut next to its file, the app needs access to all files.", color = Color(0xFFFFCC80))
-                Button(onClick = {
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + ctx.packageName))
-                        try {
-                            startActivity(i)
-                        } catch (e: android.content.ActivityNotFoundException) {
-                            startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                        }
-                    } else {
-                        requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), 1)
-                    }
-                }) { Text("Allow access") }
+                Button(onClick = { askAccess() }) { Text("Allow access") }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = onOpen) { Text("Open a file") }
@@ -422,7 +443,12 @@ class MainActivity : ComponentActivity() {
                 saving = false
                 askForNotifications()
                 save(editor, replace, eachBlock, withoutSound, smoothSeams)
-            }, onDismiss = { saving = false })
+            }, onDismiss = { saving = false }, onAllowAccess = editor.originalPath?.takeIf { editor.sources.size == 1 }?.let { original ->
+                {
+                    saving = false
+                    askAccess { if (it) app.state.reopenOriginal(editor, original) }
+                }
+            })
         }
         BackHandler { closeEditor() }
         app.state.appendChoice?.takeIf { it.editor === editor }?.let { ch ->
